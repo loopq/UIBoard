@@ -18,33 +18,55 @@ enum ImageSource {
     }
 
     static func load(_ providers: [NSItemProvider]) async -> (images: [Data], folders: [URL]) {
+        var files: [URL] = []
         var images: [Data] = []
         var folders: [URL] = []
         for provider in providers {
             if let url = await fileURL(provider) {
-                if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                    folders.append(url)
-                } else if let data = imageFile(url) {
-                    images.append(data)
-                }
+                if isDirectory(url) { folders.append(url) } else { files.append(url) }
             } else if let data = await imageData(provider) {
                 images.append(data)
             }
         }
-        return (images, folders)
+        return (read(imageFiles(files)) + images, folders)
     }
 
-    static func open(multiple: Bool) -> [Data] {
+    /// Images or folders of images; nil when the panel is cancelled.
+    static func open(multiple: Bool) -> [Data]? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = multiple
-        guard panel.runModal() == .OK else { return [] }
-        return panel.urls.compactMap(imageFile)
+        guard panel.runModal() == .OK else { return nil }
+        return read(imageFiles(panel.urls))
+    }
+
+    /// Image files in Finder name order ("9" before "10"), so frames A, B, C follow the file numbering.
+    /// A folder contributes the images directly inside it; its subfolders are not searched.
+    static func imageFiles(_ urls: [URL]) -> [URL] {
+        urls.flatMap { isDirectory($0) ? contents(of: $0) : [$0] }
+            .filter(isImage)
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    static func read(_ files: [URL]) -> [Data] {
+        files.compactMap { try? Data(contentsOf: $0) }
     }
 
     private static func imageFile(_ url: URL) -> Data? {
-        guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) else { return nil }
-        return try? Data(contentsOf: url)
+        isImage(url) ? try? Data(contentsOf: url) : nil
+    }
+
+    private static func isImage(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+
+    private static func contents(of folder: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
     }
 
     private static func fileURL(_ provider: NSItemProvider) async -> URL? {

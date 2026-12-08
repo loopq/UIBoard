@@ -507,6 +507,7 @@ private struct EmptyDropZone: View {
                 hint("⌘V", "to paste")
                 hint("⌘⇧A", "to capture from device")
                 hint("⌘O", "to import a review")
+                hint("⌘⇧O", "to import images")
             }
             .padding(.top, 12)
         }

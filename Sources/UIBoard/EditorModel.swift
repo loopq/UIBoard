@@ -160,12 +160,10 @@ final class EditorModel {
             let labels = (start..<boards[index].frames.count).map(Frame.label(at:)).joined(separator: ", ")
             show("Added frame \(labels)")
         } else {
-            for image in images {
-                boardCounter += 1
-                let board = Board(number: boardCounter, frames: [makeFrame(image)])
-                boards.append(board)
-                currentID = board.id
-            }
+            boardCounter += 1
+            let board = Board(number: boardCounter, frames: images.map(makeFrame))
+            boards.append(board)
+            currentID = board.id
         }
         draft = nil
     }
@@ -218,7 +216,9 @@ final class EditorModel {
     }
 
     func importImages(to destination: Destination) {
-        open(ImageSource.open(multiple: true), to: destination)
+        guard let images = ImageSource.open(multiple: true) else { return }
+        guard !images.isEmpty else { return show("No images in the selection") }
+        open(images, to: destination)
     }
 
     // MARK: Reviews
@@ -255,10 +255,14 @@ final class EditorModel {
         if opened > 0 { show(opened == 1 ? "Opened 1 review" : "Opened \(opened) reviews") }
     }
 
-    /// Folders open as reviews in new tabs; images keep their usual destination.
+    /// A folder of plain images counts as those images and keeps the drop's destination.
+    /// Every other folder opens as reviews, which also reports a folder holding neither.
     func drop(_ items: (images: [Data], folders: [URL]), to destination: Destination) async {
-        await openReviews(items.folders)
-        open(items.images, to: destination)
+        let imageFolders = items.folders.filter {
+            ReviewImporter.directories(in: $0).isEmpty && !ImageSource.imageFiles([$0]).isEmpty
+        }
+        await openReviews(items.folders.filter { !imageFolders.contains($0) })
+        open(items.images + ImageSource.read(ImageSource.imageFiles(imageFolders)), to: destination)
     }
 
     private func add(review: Review) {

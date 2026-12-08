@@ -66,6 +66,11 @@ struct UIBoardCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Import Review…") { model.importReviews() }
                 .keyboardShortcut("o")
+            Button("Import Images to New Tab…") { model.importImages(to: .newBoard) }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Button("Import Images into This Board…") { model.importImages(to: model.here) }
+                .keyboardShortcut("o", modifiers: [.command, .option])
+                .disabled(model.current == nil)
             Divider()
             Button("Capture to New Tab") { Task { await model.capture(to: .newBoard) } }
                 .keyboardShortcut("a", modifiers: [.command, .shift])

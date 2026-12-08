@@ -159,7 +159,7 @@ private struct ReferencesSection: View {
                     }
                     Button {
                         let destination = model.here
-                        model.addRefs(ImageSource.open(multiple: true), to: destination)
+                        if let images = ImageSource.open(multiple: true) { model.addRefs(images, to: destination) }
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 16))

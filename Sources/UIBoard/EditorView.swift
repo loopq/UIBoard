@@ -66,10 +66,16 @@ struct EditorView: View {
             }
             .help("Capture to a new tab (⌘⇧A) · add to this board (⌘⌥A)")
             .disabled(model.isCapturing)
-            Button { model.importReviews() } label: {
+            Menu {
+                Button("Review…  ⌘O") { model.importReviews() }
+                Divider()
+                Button("Images to New Tab…  ⌘⇧O") { model.importImages(to: .newBoard) }
+                Button("Images into This Board…  ⌘⌥O") { model.importImages(to: model.here) }
+                    .disabled(model.current == nil)
+            } label: {
                 Label("Import", systemImage: "square.and.arrow.down")
             }
-            .help("Open exported review folders in new tabs (⌘O)")
+            .help("Import a review (⌘O) · images to a new tab (⌘⇧O) · images into this board (⌘⌥O)")
             if model.isCapturing || model.isFetchingFacts {
                 ProgressView().controlSize(.small)
             }
