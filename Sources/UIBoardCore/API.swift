@@ -16,6 +16,10 @@ public enum AnnotationRenderer {
         AnnotationDrawing.render(runtime: runtime, marks: marks, frame: frame, highlight: highlight)
     }
 
+    public static func draw(_ marks: [Mark], frame: Int, highlight: Int?, size: CGSize, shrink: CGFloat, in context: CGContext) {
+        AnnotationDrawing.draw(marks, frame: frame, highlight: highlight, size: size, shrink: shrink, in: context)
+    }
+
     /// The annotated board with a legend of every note under it: the whole review in one image, for the clipboard.
     /// Without marks it is just the board.
     public static func sheet(_ review: Review) -> CGImage? {

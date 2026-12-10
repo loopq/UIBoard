@@ -77,6 +77,64 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(rgba(mirroredPosition), [255, 255, 255, 255])
     }
 
+    func testRendererUsesShortEdgeForLandscapeImage() throws {
+        let rendered = try XCTUnwrap(AnnotationRenderer.render(
+            runtime: solidImage(width: 2000, height: 1000, rgb: 0xFFFFFF),
+            marks: [Mark(rect: CGRect(x: 100, y: 100, width: 1500, height: 600))],
+            highlight: nil
+        ))
+        XCTAssertNotEqual(try pixel(in: rendered, x: 800, y: 99), [255, 255, 255, 255])
+        XCTAssertEqual(try pixel(in: rendered, x: 800, y: 97), [255, 255, 255, 255])
+    }
+
+    func testDrawShrinkScalesBoxStrokeWidth() throws {
+        let marks = [Mark(rect: CGRect(x: 100, y: 100, width: 600, height: 400))]
+        let full = try drawOnWhiteCanvas(width: 1080, height: 2400, marks: marks, shrink: 1)
+        let shrunk = try drawOnWhiteCanvas(width: 1080, height: 2400, marks: marks, shrink: 0.5)
+
+        XCTAssertNotEqual(try pixel(in: full, x: 400, y: 98), [255, 255, 255, 255])
+        XCTAssertEqual(try pixel(in: shrunk, x: 400, y: 98), [255, 255, 255, 255])
+    }
+
+    func testDrawShrinkScalesPinRadius() throws {
+        let marks = [Mark(rect: CGRect(x: 300, y: 500, width: 0, height: 0))]
+        let full = try drawOnWhiteCanvas(width: 1080, height: 2400, marks: marks, shrink: 1)
+        let shrunk = try drawOnWhiteCanvas(width: 1080, height: 2400, marks: marks, shrink: 0.5)
+
+        XCTAssertNotEqual(try pixel(in: full, x: 313, y: 500), [255, 255, 255, 255])
+        XCTAssertEqual(try pixel(in: shrunk, x: 313, y: 500), [255, 255, 255, 255])
+    }
+
+    private func drawOnWhiteCanvas(width: Int, height: Int, marks: [Mark], shrink: CGFloat) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        AnnotationRenderer.draw(
+            marks,
+            frame: 0,
+            highlight: nil,
+            size: CGSize(width: width, height: height),
+            shrink: shrink,
+            in: context
+        )
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func pixel(in image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        let crop = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+        return rgba(crop)
+    }
+
     private func rgba(_ image: CGImage) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: 4)
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue

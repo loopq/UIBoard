@@ -112,11 +112,36 @@ enum AnnotationDrawing {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
 
-        let baseLineWidth = max(3, round(CGFloat(width) * 0.004))
-        let badgeDiameter = round(CGFloat(width) * 0.05)
-        let pinRadius = round(CGFloat(width) * 0.012)
-        let pinOffset = round(CGFloat(width) * 0.089)
-        let fontSize = round(badgeDiameter * 0.52)
+        draw(marks, frame: frame, highlight: highlight, size: imageBounds.size, shrink: 1, in: context)
+        return context.makeImage()
+    }
+
+    /// Expects a top-left origin context where 1 unit = 1 image pixel.
+    static func draw(
+        _ marks: [Mark],
+        frame: Int,
+        highlight: Int?,
+        size: CGSize,
+        shrink: CGFloat,
+        in context: CGContext
+    ) {
+        context.saveGState()
+        defer { context.restoreGState() }
+
+        let shortEdge = min(size.width, size.height)
+        let fullLineWidth = max(3, round(shortEdge * 0.004))
+        let fullLeaderWidth = max(2, round(fullLineWidth * 0.75))
+        let fullBadgeDiameter = round(shortEdge * 0.05)
+        let fullFontSize = round(fullBadgeDiameter * 0.52)
+        let fullPinRadius = round(shortEdge * 0.012)
+        let fullPinOffset = round(shortEdge * 0.089)
+
+        let baseLineWidth = fullLineWidth * shrink
+        let baseLeaderWidth = fullLeaderWidth * shrink
+        let badgeDiameter = fullBadgeDiameter * shrink
+        let fontSize = fullFontSize * shrink
+        let pinRadius = fullPinRadius * shrink
+        let pinOffset = fullPinOffset * shrink
 
         for (index, mark) in marks.enumerated() where mark.frame == frame {
             let color = cgColor(Palette.rgb(at: index))
@@ -132,8 +157,8 @@ enum AnnotationDrawing {
                 let badgeCenter = clamp(
                     desiredBadgeCenter,
                     diameter: badgeDiameter,
-                    width: CGFloat(width),
-                    height: CGFloat(height)
+                    width: size.width,
+                    height: size.height
                 )
                 drawLeader(
                     in: context,
@@ -142,9 +167,7 @@ enum AnnotationDrawing {
                     to: badgeCenter,
                     badgeRadius: badgeDiameter / 2,
                     color: color,
-                    lineWidth: highlight == index
-                        ? max(2, round(baseLineWidth * 0.75)) * 2
-                        : max(2, round(baseLineWidth * 0.75))
+                    lineWidth: highlight == index ? baseLeaderWidth * 2 : baseLeaderWidth
                 )
                 context.strokeEllipse(in: CGRect(
                     x: pinCenter.x - pinRadius,
@@ -169,8 +192,8 @@ enum AnnotationDrawing {
                     center: clamp(
                         desiredBadgeCenter,
                         diameter: badgeDiameter,
-                        width: CGFloat(width),
-                        height: CGFloat(height)
+                        width: size.width,
+                        height: size.height
                     ),
                     diameter: badgeDiameter,
                     lineWidth: baseLineWidth,
@@ -180,8 +203,6 @@ enum AnnotationDrawing {
                 )
             }
         }
-
-        return context.makeImage()
     }
 
     static func cgColor(_ rgb: UInt32) -> CGColor {
