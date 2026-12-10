@@ -5,35 +5,28 @@ enum UpdateImplementation {
     static let assetName = "UIBoard.zip"
     static let appName = "UIBoard.app"
 
+    /// The release page, not the REST API: api.github.com allows 60 anonymous calls an hour per IP, and a shared
+    /// proxy exit IP has always used them up (HTTP 403). The page redirects to /releases/tag/<tag>, with no such limit.
     static func feed(repo: String) -> URL {
-        URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+        URL(string: "https://github.com/\(repo)/releases/latest")!
     }
 
     static func latest(from feed: URL) async throws -> Release {
         var request = URLRequest(url: feed, timeoutInterval: 15)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try release(from: try await fetch(request))
+        request.httpMethod = "HEAD"   // only where the redirect lands matters, not the page
+        return try release(at: try await fetch(request).response.url ?? feed)
     }
 
-    static func release(from data: Data) throws -> Release {
-        struct Payload: Decodable {
-            struct Asset: Decodable {
-                let name: String
-                let browser_download_url: URL
-            }
-            let tag_name: String
-            let html_url: URL
-            let assets: [Asset]
+    /// `…/releases/tag/v1.2.3` is release 1.2.3. A repo without releases redirects to `…/releases` instead.
+    static func release(at page: URL) throws -> Release {
+        let parts = page.pathComponents   // "/", owner, repo, "releases", "tag", tag
+        guard parts.count == 6, parts[3] == "releases", parts[4] == "tag" else {
+            throw UIBoardError.updateFailed("No published release at \(page.absoluteString).")
         }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
-            throw UIBoardError.updateFailed("Unexpected response from GitHub.")
-        }
-        guard let asset = payload.assets.first(where: { $0.name == assetName }) else {
-            throw UIBoardError.updateFailed("Release \(payload.tag_name) has no \(assetName).")
-        }
-        let tag = payload.tag_name
-        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
-                       page: payload.html_url, asset: asset.browser_download_url)
+        let tag = parts[5]
+        let asset = page.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("download").appendingPathComponent(tag).appendingPathComponent(assetName)
+        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag, page: page, asset: asset)
     }
 
     /// Strict X.Y.Z. Anything else (local "dev" builds, two-part "0.1", pre-release suffixes) has no order.
@@ -58,7 +51,7 @@ enum UpdateImplementation {
         defer { try? fileManager.removeItem(at: work) }
 
         let zip = work.appendingPathComponent(assetName)
-        try await fetch(URLRequest(url: release.asset, timeoutInterval: 120)).write(to: zip)
+        try await fetch(URLRequest(url: release.asset, timeoutInterval: 120)).data.write(to: zip)
         let extracted = work.appendingPathComponent("extracted", isDirectory: true)
         // --noqtn: never carry a quarantine flag onto the installed app (Gatekeeper has no bypass for it on macOS 15).
         try await run("/usr/bin/ditto", ["-x", "-k", "--noqtn", zip.path, extracted.path])
@@ -85,12 +78,12 @@ enum UpdateImplementation {
         return dictionary
     }
 
-    private static func fetch(_ request: URLRequest) async throws -> Data {
+    private static func fetch(_ request: URLRequest) async throws -> (data: Data, response: URLResponse) {
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw UIBoardError.updateFailed("\(request.url?.host ?? "Server") returned HTTP \(http.statusCode).")
         }
-        return data
+        return (data, response)
     }
 
     private static func run(_ tool: String, _ args: [String]) async throws {

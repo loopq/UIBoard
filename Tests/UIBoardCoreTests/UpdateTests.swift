@@ -16,24 +16,21 @@ final class UpdateTests: XCTestCase {
         }
     }
 
-    func testLatestReadsVersionPageAndAssetFromGitHubPayload() async throws {
-        let feed = try XCTUnwrap(Bundle.module.url(forResource: "release-latest", withExtension: "json",
-                                                   subdirectory: "Fixtures"))
-        let release = try await UpdateImplementation.latest(from: feed)
-        XCTAssertEqual(release, Release(
+    func testReleaseIsReadFromTheLatestRedirectTarget() throws {
+        let page = URL(string: "https://github.com/loopq/UIBoard/releases/tag/v1.0.0")!
+        XCTAssertEqual(try UpdateImplementation.release(at: page), Release(
             version: "1.0.0",
-            page: URL(string: "https://github.com/loopq/UIBoard/releases/tag/v1.0.0")!,
+            page: page,
             asset: URL(string: "https://github.com/loopq/UIBoard/releases/download/v1.0.0/UIBoard.zip")!
         ))
     }
 
-    func testLatestRejectsReleaseWithoutAppZip() throws {
-        var payload = try XCTUnwrap(JSONSerialization.jsonObject(
-            with: fixture("release-latest", extension: "json")) as? [String: Any])
-        payload["assets"] = []
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        XCTAssertThrowsError(try UpdateImplementation.release(from: data)) { error in
-            XCTAssertEqual(error as? UIBoardError, .updateFailed("Release v1.0.0 has no UIBoard.zip."))
+    func testPageThatIsNotAReleaseTagIsRejected() {
+        // No releases: /releases/latest redirects to /releases; no redirect at all leaves /releases/latest.
+        for page in ["https://github.com/loopq/UIBoard/releases", "https://github.com/loopq/UIBoard/releases/latest"] {
+            XCTAssertThrowsError(try UpdateImplementation.release(at: URL(string: page)!)) { error in
+                XCTAssertEqual(error as? UIBoardError, .updateFailed("No published release at \(page)."))
+            }
         }
     }
 
