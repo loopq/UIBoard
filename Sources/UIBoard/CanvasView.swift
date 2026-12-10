@@ -450,10 +450,20 @@ private struct FrameCanvas: View {
     let scale: CGFloat
 
     var body: some View {
-        Image(decorative: model.rendered(frame: index) ?? frame.image, scale: 1)
+        Image(decorative: frame.image, scale: 1)
             .resizable()
             .interpolation(.high)
             .frame(width: frame.size.width * scale, height: frame.size.height * scale)
+            .overlay {
+                if let board = model.current {
+                    MarkLayer(
+                        marks: model.draft.map { board.marks + [$0] } ?? board.marks,
+                        frame: index,
+                        highlight: board.selected,
+                        imageSize: frame.size
+                    )
+                }
+            }
             .overlay(Rectangle().strokeBorder(Color.shotline, lineWidth: 1))
             .contentShape(Rectangle())
             .gesture(
@@ -469,6 +479,32 @@ private struct FrameCanvas: View {
                     }
             )
             .accessibilityLabel("Frame \(Frame.label(at: index)). Click to pin, drag to frame.")
+    }
+}
+
+/// Marks drawn over the plain screenshot by the exporter's own code, so zooming never thickens them.
+private struct MarkLayer: View {
+    /// Marks are never drawn larger than on a frame whose short edge spans this many points.
+    private static let extent: CGFloat = 540
+
+    let marks: [Mark]
+    let frame: Int
+    let highlight: Int?
+    let imageSize: CGSize
+
+    var body: some View {
+        Canvas { ctx, size in
+            // The drawn size, not geometry.scale: during an animated zoom the two differ, and the marks follow the image.
+            let scale = size.width / imageSize.width
+            let shortEdge = min(imageSize.width, imageSize.height)
+            let shrink = min(1, Self.extent / (shortEdge * scale))
+            ctx.withCGContext { cg in
+                cg.scaleBy(x: scale, y: scale)
+                AnnotationRenderer.draw(marks, frame: frame, highlight: highlight, size: imageSize, shrink: shrink, in: cg)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
     }
 }
 

@@ -108,16 +108,7 @@ final class EditorModel {
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var canvasSize: CGSize = .zero   // reported by BoardView; menu zoom needs it for geometry
     @ObservationIgnored private var factsTasks: [UUID: Task<DeviceFacts, Never>] = [:]
-    @ObservationIgnored private var renderCache: [UUID: (key: RenderKey, image: CGImage?)] = [:]
     @ObservationIgnored private var boardCounter = 0
-
-    /// Exactly what one frame's rendering depends on, so a click on frame C never re-renders the other frames.
-    private struct RenderKey: Equatable {
-        let image: ObjectIdentifier
-        let marks: [Int]   // indices into the board's marks: badge numbers and colours
-        let rects: [CGRect]
-        let highlight: Int?   // only when the highlighted mark is on this frame
-    }
 
     var currentIndex: Int? { boards.firstIndex { $0.id == currentID } }
     var current: Board? { currentIndex.map { boards[$0] } }
@@ -131,22 +122,6 @@ final class EditorModel {
     func updateCurrent(_ body: (inout Board) -> Void) {
         guard let index = currentIndex else { return }
         body(&boards[index])
-    }
-
-    /// Ceiling: any change to a frame's marks re-rasterizes that whole frame, and Core Animation then color-matches
-    /// the new bitmap on the main thread (~10 ms for 1080×2340). Upgrade path: draw marks as a vector overlay on the
-    /// static screenshot, at the cost of a second drawing path next to the exported one.
-    func rendered(frame index: Int) -> CGImage? {
-        guard let board = current, board.frames.indices.contains(index) else { return nil }
-        let frame = board.frames[index]
-        let shown = draft.map { board.marks + [$0] } ?? board.marks
-        let mine = shown.indices.filter { shown[$0].frame == index }
-        let key = RenderKey(image: ObjectIdentifier(frame.image), marks: mine, rects: mine.map { shown[$0].rect },
-                            highlight: board.selected.flatMap { mine.contains($0) ? $0 : nil })
-        if let cached = renderCache[frame.id], cached.key == key { return cached.image }
-        let image = AnnotationRenderer.render(runtime: frame.image, marks: shown, frame: index, highlight: board.selected)
-        renderCache[frame.id] = (key, image)
-        return image
     }
 
     // MARK: Boards & frames
@@ -357,7 +332,6 @@ final class EditorModel {
     private func close(_ id: UUID) {
         guard let index = boards.firstIndex(where: { $0.id == id }) else { return }
         for frame in boards[index].frames {
-            renderCache[frame.id] = nil
             factsTasks[frame.id] = nil
         }
         boards.remove(at: index)
@@ -369,7 +343,6 @@ final class EditorModel {
 
     private func removeFrame(_ index: Int, board id: UUID) {
         guard let b = boards.firstIndex(where: { $0.id == id }), boards[b].frames.indices.contains(index) else { return }
-        renderCache[boards[b].frames[index].id] = nil
         boards[b].shifts[boards[b].frames[index].id] = nil
         boards[b].viewport = nil
         boards[b].frames.remove(at: index)
