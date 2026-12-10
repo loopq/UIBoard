@@ -61,13 +61,17 @@ struct BoardGeometry {
     static let space = "board"
     static let header: CGFloat = 26   // frame header (20) + spacing (6) above each frame
     static let ruler: CGFloat = 18
+    /// Zoom limit in points per image pixel: 4×4 device pixels on Retina. A 1px offset or a soft icon edge is plain
+    /// at this size; past it there is only mosaic. Points are roughly physical, so it looks alike on 1x displays.
+    static let pixelLimit: CGFloat = 2
 
     let scale: CGFloat
     let origin: CGPoint   // view position of board pixel (0, 0)
     let frames: [CGRect]  // board pixels
     let slot: CGRect      // board pixels
     let fit: CGFloat      // the whole board fits
-    let maxScale: CGFloat // recommended maximum: the largest frame, header included, just fills the canvas
+    let fill: CGFloat     // the largest frame, header included, just fills the canvas: where a frame gets focused
+    let maxScale: CGFloat // hard limit: `pixelLimit`, or `fill` for images small enough to pass it already
     let focus: CGPoint    // view position of the viewport center
     let center: CGPoint   // board pixel shown at `focus`
 
@@ -83,7 +87,8 @@ struct BoardGeometry {
         let inset = rulers ? Self.ruler : 0
         let room = CGSize(width: size.width - inset - 48, height: size.height - inset - 48 - Self.header)
         fit = max(min(room.width / bounds.width, room.height / bounds.height), 0.01)
-        maxScale = max(frames.map { min(room.width / $0.width, room.height / $0.height) }.min() ?? fit, fit)
+        fill = max(frames.map { min(room.width / $0.width, room.height / $0.height) }.min() ?? fit, fit)
+        maxScale = max(fill, Self.pixelLimit)
         focus = CGPoint(x: inset + (size.width - inset) / 2, y: inset + Self.header + (size.height - inset - Self.header) / 2)
         let viewport = (board.viewport?.scale ?? 0) > fit ? board.viewport : nil   // at or below fit is no zoom
         scale = min(viewport?.scale ?? fit, maxScale)
@@ -94,8 +99,10 @@ struct BoardGeometry {
     }
 
     var isZoomed: Bool { scale > fit }
-    var isZoomable: Bool { maxScale > fit }
-    var isAtMax: Bool { isZoomable && scale >= maxScale }
+    /// Focusing a frame enlarges it: false for one or two portrait frames, which fit-all already fills.
+    var isZoomable: Bool { fill > fit }
+    /// Within 10% of `fill`, a pinch or ⌘= settles on it, frame centered. The old hard stop, now a detent.
+    var isNearFill: Bool { isZoomable && abs(scale / fill - 1) < 0.1 }
 
     /// Scale by `factor`, keeping the board pixel under `point` in place. At or below fit there is no zoom.
     func zoomed(by factor: CGFloat, at point: CGPoint) -> Viewport? {
@@ -112,7 +119,7 @@ struct BoardGeometry {
     }
 
     func focusing(_ index: Int) -> Viewport? {
-        isZoomable ? Viewport(scale: maxScale, center: CGPoint(x: frames[index].midX, y: frames[index].midY)) : nil
+        isZoomable ? Viewport(scale: fill, center: CGPoint(x: frames[index].midX, y: frames[index].midY)) : nil
     }
 
     /// The frame horizontally closest to `point`: 0 inside a frame, so a wide frame never loses to a narrow neighbour.

@@ -444,9 +444,9 @@ final class EditorModel {
         updateCurrent { $0.viewport = geometry.zoomed(by: factor, at: point ?? geometry.focus) }
     }
 
-    /// Reaching the recommended maximum centers the frame nearest to `point`.
+    /// Ending near single-frame fill snaps to it and centers the frame nearest to `point`.
     func settleZoom(at point: CGPoint? = nil) {
-        guard let geometry, geometry.isAtMax else { return }
+        guard let geometry, geometry.isNearFill else { return }
         zoom(toFrame: geometry.nearestFrame(to: point ?? geometry.focus))
     }
 
@@ -455,10 +455,13 @@ final class EditorModel {
         updateCurrent { $0.viewport = geometry.focusing(index) }
     }
 
-    /// Smart zoom (two-finger double tap): back to fit when zoomed in, else the frame under the pointer.
+    /// Smart zoom (two-finger double tap): back to fit when zoomed in, else the frame under the pointer;
+    /// a board fit-all already fills (one big frame) doubles at the pointer instead.
     func toggleZoom(at point: CGPoint) {
         guard let geometry else { return }
-        if geometry.isZoomed { zoomToFit() } else { zoom(toFrame: geometry.nearestFrame(to: point)) }
+        if geometry.isZoomed { return zoomToFit() }
+        if geometry.isZoomable { return zoom(toFrame: geometry.nearestFrame(to: point)) }
+        zoom(by: 2, at: point)
     }
 
     func zoomToFit() {
