@@ -93,9 +93,14 @@ struct EditorView: View {
             Button { Task { await model.export() } } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
             }
+            .disabled(!model.canExport)
+            .help("Export a review folder for /ui-review (⌘E)")
+            Button { Task { await model.copyImage() } } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
             .buttonStyle(.borderedProminent)
             .disabled(!model.canExport)
-            .help("Export this tab (⌘E)")
+            .help("Copy as one image with the notes, ready to paste into any chat (⇧⌘C)")
         }
     }
 }

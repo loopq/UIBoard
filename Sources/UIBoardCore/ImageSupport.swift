@@ -74,6 +74,19 @@ enum BoardComposer {
         }
         return context.makeImage()
     }
+
+    /// Every frame with its marks drawn, laid out as one board: annotated.png, and the top of a copied sheet.
+    static func annotated(_ review: Review) -> CGImage? {
+        var frames: [CGImage] = []
+        for index in review.frames.indices {
+            let frame = review.frames[index].image
+            guard let image = AnnotationDrawing.render(runtime: frame, marks: review.marks, frame: index, highlight: nil) else {
+                return nil
+            }
+            frames.append(image)
+        }
+        return compose(frames)
+    }
 }
 
 enum AnnotationDrawing {
@@ -214,7 +227,8 @@ enum AnnotationDrawing {
         context.restoreGState()
     }
 
-    private static func drawBadge(
+    /// Expects a top-left origin context, like the board drawing above.
+    static func drawBadge(
         in context: CGContext,
         center: CGPoint,
         diameter: CGFloat,

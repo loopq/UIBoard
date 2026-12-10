@@ -13,6 +13,15 @@ enum ImageSource {
         return urls?.first.flatMap(imageFile)
     }
 
+    /// Files a service was handed: Finder sends file URLs; a path selected in a terminal arrives as text,
+    /// which the system usually converts to a file URL too, so the text is only a fallback.
+    static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { return urls }
+        let lines = pasteboard.string(forType: .string)?.split(whereSeparator: \.isNewline) ?? []
+        return lines.map { URL(fileURLWithPath: ($0.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath) }
+    }
+
     static var pasteboardHasText: Bool {
         NSPasteboard.general.string(forType: .string) != nil
     }

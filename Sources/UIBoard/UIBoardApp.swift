@@ -5,7 +5,6 @@ import UIBoardCore
 @main
 struct UIBoardApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var model = EditorModel()
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
@@ -14,16 +13,15 @@ struct UIBoardApp: App {
     var body: some Scene {
         Window("UIBoard", id: "main") {
             EditorView()
-                .environment(model)
+                .environment(delegate.model)
                 .labelStyle(.titleAndIcon)
-                .onAppear { delegate.model = model }
         }
         .defaultSize(width: 1280, height: 820)
         .windowToolbarStyle(.unified(showsTitle: false))
-        .commands { UIBoardCommands(model: model) }
+        .commands { UIBoardCommands(model: delegate.model) }
 
         Window("History", id: "history") {
-            HistoryView().environment(model)
+            HistoryView().environment(delegate.model)
         }
         .defaultSize(width: 900, height: 640)
 
@@ -33,16 +31,39 @@ struct UIBoardApp: App {
     }
 }
 
+/// Owns the model: images handed over at launch (Open With, Services) arrive before any window exists.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: EditorModel?
+    let model = EditorModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()   // pick up the Info.plist services after an install or update, no relogin
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
 
-    @MainActor
+    /// Finder's Open With, or images dropped on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        model.receive(urls)
+    }
+
+    /// Services: "Annotate in UIBoard" on image files in Finder, "Annotate Image Path in UIBoard" on a path
+    /// selected as text (terminals). Selectors and menu titles are declared in scripts/bundle.sh.
+    @objc func annotateImages(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        model.receive(ImageSource.fileURLs(on: pasteboard))
+    }
+
+    /// Services: "Annotate Clipboard Image in UIBoard", ⇧⌘Y by default, works in any app with a Services menu.
+    @objc func annotateClipboard(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        model.receiveClipboard()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let count = model?.dirtyCount, count > 0 else { return .terminateNow }
+        let count = model.dirtyCount
+        guard count > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = "Quit UIBoard?"
         alert.informativeText = count == 1
@@ -82,6 +103,9 @@ struct UIBoardCommands: Commands {
             Button("Refresh Devices") { Task { await model.refreshDevices(prompt: true) } }
                 .keyboardShortcut("r")
             Divider()
+            Button("Copy as Image") { Task { await model.copyImage() } }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!model.canExport)
             Button("Export This Tab") { Task { await model.export() } }
                 .keyboardShortcut("e")
                 .disabled(!model.canExport)

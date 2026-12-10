@@ -81,7 +81,7 @@ private struct TabChip: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(.green)
-                            .help("Exported")
+                            .help("Exported or copied")
                     } else if !board.marks.isEmpty {
                         CountBadge(count: board.marks.count)
                     }

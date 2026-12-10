@@ -131,12 +131,7 @@ enum Exporter {
             let frames = review.frames
             guard
                 let runtime = BoardComposer.compose(frames.map(\.image)),
-                let annotated = BoardComposer.compose(try frames.indices.map { index in
-                    guard let image = AnnotationDrawing.render(runtime: frames[index].image, marks: review.marks, frame: index, highlight: nil) else {
-                        throw UIBoardError.imageEncodeFailed
-                    }
-                    return image
-                })
+                let annotated = BoardComposer.annotated(review)
             else {
                 throw UIBoardError.imageEncodeFailed
             }

@@ -277,6 +277,35 @@ final class EditorModel {
         draft = nil
     }
 
+    // MARK: Handoff from other apps
+
+    /// Image files from Finder (Open With, Services) or a path selected in a terminal: one new tab, in name order.
+    func receive(_ urls: [URL]) {
+        bringToFront()
+        let files = ImageSource.imageFiles(urls)
+        guard !files.isEmpty else { return show("No images in the selection") }
+        open(ImageSource.read(files), to: .newBoard)
+    }
+
+    /// The clipboard service (⇧⌘Y): whatever image was just copied in any app, as a new tab.
+    func receiveClipboard() {
+        bringToFront()
+        guard let data = ImageSource.pasteboardImage() else { return show("No image on the clipboard") }
+        open([data], to: .newBoard)
+    }
+
+    /// A launch to run a service skips SwiftUI's initial window, and the main window may also be closed while
+    /// History stays open. With no window, reopen the app through Launch Services, like a Dock click: SwiftUI
+    /// opens its window only for a real reopen event, not for a direct delegate call.
+    private func bringToFront() {
+        NSApp.activate()
+        guard let window else {
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     func pasteFrame() {
         guard let data = ImageSource.pasteboardImage() else { return show("No image on the clipboard") }
         open([data], to: here)
@@ -508,14 +537,43 @@ final class EditorModel {
 
     // MARK: Export
 
-    func export() async {
-        guard canExport, let board = current else { return }
-        if let empty = board.marks.firstIndex(where: { $0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            updateCurrent { $0.selected = empty }
-            focusRequest = empty
-            show("Describe #\(empty + 1) before exporting")
-            return
+    /// Every mark needs a note before the board leaves the app; the first empty one gets focus.
+    private func describes(_ board: Board, before action: String) -> Bool {
+        guard let empty = board.marks.firstIndex(where: { $0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return true
         }
+        updateCurrent { $0.selected = empty }
+        focusRequest = empty
+        show("Describe #\(empty + 1) before \(action)")
+        return false
+    }
+
+    /// The board and its notes as one image on the clipboard, for pasting into any chat or AI. Writes no files.
+    /// Counts as delivered (✓, no warning on close): the quick path ends here.
+    func copyImage() async {
+        guard canExport, let board = current, describes(board, before: "copying") else { return }
+        isExporting = true
+        defer { isExporting = false }
+        let review = Review(frames: board.frames.map { Frame(image: $0.image) }, marks: board.marks)
+        do {
+            let (png, tiff) = try await Task.detached { () throws -> (Data, Data?) in
+                guard let sheet = AnnotationRenderer.sheet(review) else { throw UIBoardError.imageEncodeFailed }
+                // PNG for browsers and Electron apps, TIFF for older Cocoa apps that only read the native type.
+                return (try ImageIngest.png(sheet), NSBitmapImageRep(cgImage: sheet).tiffRepresentation(using: .lzw, factor: 0))
+            }.value
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setData(png, forType: .png)
+            if let tiff { pasteboard.setData(tiff, forType: .tiff) }
+            if let i = boards.firstIndex(where: { $0.id == board.id }) { boards[i].exportedRevision = board.revision }
+            show("Copied — paste it into any chat")
+        } catch {
+            report(error)
+        }
+    }
+
+    func export() async {
+        guard canExport, let board = current, describes(board, before: "exporting") else { return }
         isExporting = true
         defer { isExporting = false }
         for frame in board.frames {

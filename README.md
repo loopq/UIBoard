@@ -28,6 +28,18 @@ git clone https://github.com/loopq/UIBoard.git && UIBoard/scripts/install-skill.
 
 安装的 skill 是指向仓库目录的 symlink，之后在仓库里 `git pull` 即可更新。
 
+## 从任何 App 拉起 UIBoard
+
+装好并打开过一次 UIBoard 后，系统里会多出下面几个入口，不用再装别的东西：
+
+- **任何 App 里的图片**（Multica、ChatGPT、浏览器、微信等）：右键 → 拷贝图像，然后按 **⇧⌘Y**。UIBoard 没开也会被拉起，图片进入一个新标签。
+- **Finder 里的图片文件**：右键 → 服务 → Annotate in UIBoard，或者右键 → 打开方式 → UIBoard。多选的图片进同一个标签，按文件名排序。
+- **终端里输出的图片路径**：选中路径 → 右键 → 服务 → Annotate Image Path in UIBoard。
+
+标完按 **⇧⌘C**（toolbar 的 Copy）：截图、编号标注和每条描述会合成一张图放进剪贴板，回到聊天框 ⌘V 就行。要交给 `ui-review` 定位代码时，仍然用 Export（⌘E）导出目录。
+
+快捷键在「系统设置 → 键盘 → 键盘快捷键 → 服务」里改，UIBoard 设置页有跳转按钮。飞书、cmux、iTerm2 自己占用了 ⇧⌘Y（飞书里会打开头像菜单），在这几个 App 里按不会触发：飞书里改用菜单「飞书 → 服务 → Annotate Clipboard Image in UIBoard」，其他的先切到别的 App 再按，或者用右键服务。
+
 ## 构建与验证
 
 每个任务完成后必须全部通过：
