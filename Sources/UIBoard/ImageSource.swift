@@ -4,13 +4,12 @@ import UniformTypeIdentifiers
 enum ImageSource {
     static let dropTypes: [UTType] = [.fileURL, .image]
 
+    /// Finder's ⌘C puts the file's icon on the pasteboard as TIFF next to the file URL: the file is what was copied.
     static func pasteboardImage() -> Data? {
         let pasteboard = NSPasteboard.general
-        if let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) {
-            return data
-        }
-        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-        return urls?.first.flatMap(imageFile)
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if let data = urls.lazy.compactMap(imageFile).first { return data }
+        return pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
     }
 
     /// Files a service was handed: Finder sends file URLs; a path selected in a terminal arrives as text,
