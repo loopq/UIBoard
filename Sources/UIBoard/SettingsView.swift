@@ -3,11 +3,12 @@ import SwiftUI
 import UIBoardCore
 
 struct SettingsView: View {
+    @Environment(EditorModel.self) private var model
     @AppStorage(Prefs.workspacePath) private var workspacePath = Prefs.defaultWorkspace
     @AppStorage(Prefs.adbPath) private var adbPath = ""
+    @AppStorage(Prefs.ideviceToolsPath) private var ideviceToolsPath = ""
 
     var body: some View {
-        let detected = Adb.locate(override: nil)
         VStack(alignment: .leading, spacing: 8) {
             Form {
                 LabeledContent("Workspace") {
@@ -16,23 +17,13 @@ struct SettingsView: View {
                         Button("Choose…") { chooseWorkspace() }
                     }
                 }
-                LabeledContent("adb") {
-                    HStack(spacing: 12) {
-                        path(adbPath.isEmpty ? (detected?.tildePath ?? "Not found") : adbPath)
-                            .foregroundStyle(adbPath.isEmpty ? .secondary : .primary)
-                        if adbPath.isEmpty, detected != nil {
-                            Text("Auto-detected")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color(rgb: 0x1E8A3C))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(Color(rgb: 0x34C759).opacity(0.15)))
-                        }
-                        if !adbPath.isEmpty {
-                            Button("Reset") { adbPath = "" }
-                        }
-                        Button("Choose…") { chooseAdb() }
-                    }
+                LabeledContent("adb (Android)") {
+                    toolRow(.adb, override: $adbPath, detected: Adb.locate(override: nil),
+                            downloaded: ToolInstaller.managedAdbURL)
+                }
+                LabeledContent("iOS Capture Tool") {
+                    toolRow(.iosTool, override: $ideviceToolsPath, detected: IDevice.locate(override: nil)?.toolsExecutable,
+                            downloaded: ToolInstaller.managedIDeviceDir.appendingPathComponent("idevice-tools"))
                 }
                 LabeledContent("Annotate Clipboard Image") {
                     HStack(spacing: 12) {
@@ -47,6 +38,11 @@ struct SettingsView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 24)
+            Text("adb is Google's Android SDK Platform-Tools; downloading it means you accept the [Android SDK License](https://developer.android.com/studio/terms). The iOS Capture Tool is [idevice v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) (MIT): the iPhone must trust this Mac and have Developer Mode on — no Xcode needed.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
             Text("Copy an image in any app, then press the shortcut to annotate it in a new tab. Image files and paths: right-click → Annotate in UIBoard. Change the shortcut in Keyboard Shortcuts → Services.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -56,6 +52,37 @@ struct SettingsView: View {
         .padding(.bottom, 20)
         .frame(width: 560)
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: adbPath) { Task { await model.refreshDevices(prompt: false) } }
+        .onChange(of: ideviceToolsPath) { Task { await model.refreshDevices(prompt: false) } }
+    }
+
+    /// The path in use: the one chosen here, else what UIBoard finds itself (an existing install or its own
+    /// download). Nothing found → Download, which turns into a spinner while it runs.
+    private func toolRow(_ tool: CaptureTool, override: Binding<String>, detected: URL?, downloaded: URL) -> some View {
+        HStack(spacing: 12) {
+            path(override.wrappedValue.isEmpty ? (detected?.tildePath ?? "Not found") : override.wrappedValue)
+                .foregroundStyle(override.wrappedValue.isEmpty ? .secondary : .primary)
+            if !override.wrappedValue.isEmpty {
+                Button("Reset") { override.wrappedValue = "" }
+            } else if let detected {
+                badge(detected.path == downloaded.path ? "Downloaded" : "Auto-detected")
+            } else if model.installing.contains(tool) {
+                ProgressView().controlSize(.small)
+                Text("Downloading…").foregroundStyle(.secondary)
+            } else {
+                Button("Download") { Task { await model.install(tool) } }
+            }
+            Button("Choose…") { choose(tool, into: override) }
+        }
+    }
+
+    private func badge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color(rgb: 0x1E8A3C))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color(rgb: 0x34C759).opacity(0.15)))
     }
 
     private func path(_ text: String) -> some View {
@@ -80,10 +107,11 @@ struct SettingsView: View {
         NSWorkspace.shared.open(url)
     }
 
-    private func chooseAdb() {
+    /// adb: the binary. iOS: idevice-tools, or the folder holding it and idevice_id.
+    private func choose(_ tool: CaptureTool, into path: Binding<String>) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { adbPath = url.path }
+        panel.canChooseDirectories = tool == .iosTool
+        if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = url.path }
     }
 }

@@ -5,7 +5,9 @@ import UIBoardCore
 enum Prefs {
     static let workspacePath = "workspacePath"
     static let adbPath = "adbPath"
-    static let lastDeviceSerial = "lastDeviceSerial"
+    static let ideviceToolsPath = "ideviceToolsPath"
+    static let lastDeviceSerial = "lastDeviceSerial"   // before iOS: only an adb serial was remembered
+    static let lastSelectedDeviceID = "lastSelectedDeviceID"
     static let lastUpdateCheck = "lastUpdateCheck"
     static let updateRepo = "loopq/UIBoard"
     static let defaultWorkspace = "~/UIReview"
@@ -19,6 +21,70 @@ enum Prefs {
         let path = UserDefaults.standard.string(forKey: adbPath) ?? ""
         return path.isEmpty ? nil : path
     }
+
+    static var ideviceOverride: String? {
+        let path = UserDefaults.standard.string(forKey: ideviceToolsPath) ?? ""
+        return path.isEmpty ? nil : path
+    }
+
+    /// A `CaptureDevice.id`, falling back to the adb serial earlier versions stored.
+    static var lastDeviceID: String? {
+        UserDefaults.standard.string(forKey: lastSelectedDeviceID)
+            ?? UserDefaults.standard.string(forKey: lastDeviceSerial).map { "adb:\($0)" }
+    }
+}
+
+/// Android phones through adb, iPhones and iPads through idevice-tools: one device menu, one Capture button.
+enum CaptureDevice: Equatable, Identifiable {
+    case android(AdbDevice)
+    case ios(IOSDevice)
+
+    var id: String {
+        switch self {
+        case let .android(phone): "adb:\(phone.id)"
+        case let .ios(phone): "ios:\(phone.id)"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case let .android(phone): phone.name
+        case let .ios(phone): phone.name ?? phone.productType ?? phone.id
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case let .android(phone): "\(phone.name) · \(phone.id)"
+        case let .ios(phone): [name, phone.productVersion.map { "iOS \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
+    var isReady: Bool {
+        switch self {
+        case let .android(phone): phone.isOnline
+        case let .ios(phone): phone.isReady
+        }
+    }
+
+    var statusHint: String? {
+        switch self {
+        case let .android(phone): phone.statusHint
+        case let .ios(phone): phone.statusHint
+        }
+    }
+}
+
+enum CaptureTool: Hashable {
+    case adb
+    case iosTool
+
+    var name: String { self == .adb ? "adb" : "iOS Capture Tool" }
+}
+
+enum CaptureSetupPrompt: Equatable {
+    case noTools                      // neither adb nor idevice-tools: offer both downloads
+    case developerMode(IOSDevice)     // the phone is trusted, but Developer Mode is off
 }
 
 struct BoardFrame: Identifiable {
@@ -91,8 +157,13 @@ final class EditorModel {
     var draft: Mark?
     var showsRulers = false
 
-    var devices: [AdbDevice] = []
-    var selectedSerial = UserDefaults.standard.string(forKey: Prefs.lastDeviceSerial)
+    var androidDevices: [AdbDevice] = []
+    var iosDevices: [IOSDevice] = []
+    var hasAdb = Adb.locate(override: Prefs.adbOverride) != nil
+    var hasIOSTool = IDevice.locate(override: Prefs.ideviceOverride) != nil
+    var installing: Set<CaptureTool> = []
+    var captureSetupPrompt: CaptureSetupPrompt?
+    var selectedDeviceID = Prefs.lastDeviceID
     var isCapturing = false
     var isExporting = false
 
@@ -102,20 +173,21 @@ final class EditorModel {
     var exportedURL: URL?
     var lastExport: URL?
     var errorMessage: String?
-    var adbMissing = false
     var toast: String?
 
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var canvasSize: CGSize = .zero   // reported by BoardView; menu zoom needs it for geometry
     @ObservationIgnored private var factsTasks: [UUID: Task<DeviceFacts, Never>] = [:]
     @ObservationIgnored private var boardCounter = 0
+    @ObservationIgnored private var refreshGeneration = 0
 
     var currentIndex: Int? { boards.firstIndex { $0.id == currentID } }
     var current: Board? { currentIndex.map { boards[$0] } }
     var isFetchingFacts: Bool { current?.frames.contains(where: \.fetchingFacts) == true }
     var canExport: Bool { current.map { !$0.marks.isEmpty } == true && !isExporting }
     var dirtyCount: Int { boards.filter(\.isDirty).count }
-    var selectedDevice: AdbDevice? { devices.first { $0.id == selectedSerial } }
+    var devices: [CaptureDevice] { androidDevices.map(CaptureDevice.android) + iosDevices.map(CaptureDevice.ios) }
+    var selectedDevice: CaptureDevice? { devices.first { $0.id == selectedDeviceID } }
     /// Resolve "this board" when an action starts, so async work can't land on a tab switched to later.
     var here: Destination { currentID.map(Destination.board) ?? .newBoard }
 
@@ -127,16 +199,20 @@ final class EditorModel {
     // MARK: Boards & frames
 
     func add(_ images: [(CGImage, Task<DeviceFacts, Never>?)], to destination: Destination) {
-        guard !images.isEmpty else { return }
+        add(images.map(makeFrame), to: destination)
+    }
+
+    private func add(_ frames: [BoardFrame], to destination: Destination) {
+        guard !frames.isEmpty else { return }
         if case let .board(id) = destination, let index = boards.firstIndex(where: { $0.id == id }) {
             let start = boards[index].frames.count
-            boards[index].frames += images.map(makeFrame)
+            boards[index].frames += frames
             boards[index].viewport = nil   // the layout changed: show the whole board, new frame included
             let labels = (start..<boards[index].frames.count).map(Frame.label(at:)).joined(separator: ", ")
             show("Added frame \(labels)")
         } else {
             boardCounter += 1
-            let board = Board(number: boardCounter, frames: images.map(makeFrame))
+            let board = Board(number: boardCounter, frames: frames)
             boards.append(board)
             currentID = board.id
         }
@@ -469,43 +545,132 @@ final class EditorModel {
 
     // MARK: Devices
 
-    func adb(prompt: Bool) -> Adb? {
-        guard let url = Adb.locate(override: Prefs.adbOverride) else {
-            if prompt { adbMissing = true }
+    private func adb() -> Adb? { Adb.locate(override: Prefs.adbOverride).map(Adb.init) }
+    private func idevice() -> IDevice? { IDevice.locate(override: Prefs.ideviceOverride) }
+
+    /// Lists both platforms at once (a cold adb server takes seconds; iPhones answer in ~0.2 s). Never asks
+    /// to download anything unless `prompt`: people who only paste images or use one platform aren't nagged.
+    /// Only the latest call writes: a slow listing that started before a download must not wipe its devices.
+    /// Returns the listing error, if any (already shown when `prompt`).
+    @discardableResult
+    func refreshDevices(prompt: Bool) async -> Error? {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let adb = adb(), idevice = idevice()
+        hasAdb = adb != nil
+        hasIOSTool = idevice != nil
+        guard adb != nil || idevice != nil else {
+            androidDevices = []
+            iosDevices = []
+            if prompt { captureSetupPrompt = .noTools }
             return nil
         }
-        return Adb(executable: url)
+        async let android = Self.listing { try await adb?.devices() }
+        async let ios = Self.listing { try await idevice?.devices() }
+        let (androidResult, iosResult) = await (android, ios)
+        guard generation == refreshGeneration else { return nil }
+        androidDevices = androidResult.devices
+        iosDevices = iosResult.devices
+        let error = androidResult.error ?? iosResult.error
+        if prompt, let error { report(error) }
+        // The remembered device may be gone; a single usable one is the obvious pick.
+        let ready = devices.filter(\.isReady)
+        if selectedDevice?.isReady != true, ready.count == 1 { select(ready[0]) }
+        return error
     }
 
-    func refreshDevices(prompt: Bool) async {
-        guard let adb = adb(prompt: prompt) else { return }
-        do {
-            devices = try await adb.devices()
-        } catch {
-            devices = []
-            if prompt { report(error) }
-        }
-        let online = devices.filter(\.isOnline)
-        if selectedSerial == nil, online.count == 1 { select(online[0].id) }
+    private nonisolated static func listing<T>(_ list: () async throws -> [T]?) async -> (devices: [T], error: Error?) {
+        do { return (try await list() ?? [], nil) } catch { return ([], error) }
     }
 
-    func select(_ serial: String) {
-        selectedSerial = serial
-        UserDefaults.standard.set(serial, forKey: Prefs.lastDeviceSerial)
+    func select(_ device: CaptureDevice) {
+        selectedDeviceID = device.id
+        UserDefaults.standard.set(device.id, forKey: Prefs.lastSelectedDeviceID)
     }
 
+    /// Busy from the first await: a cold adb listing can take seconds, and a second click meanwhile must not
+    /// start a second capture.
     func capture(to destination: Destination) async {
-        guard !isCapturing, let adb = adb(prompt: true) else { return }
-        if selectedDevice?.isOnline != true { await refreshDevices(prompt: true) }
-        guard let device = selectedDevice, device.isOnline else {
-            errorMessage = "No online device selected. Connect a device and pick it from the device menu."
-            return
-        }
+        guard !isCapturing else { return }
         isCapturing = true
         defer { isCapturing = false }
+        if selectedDevice?.isReady != true {
+            let failure = await refreshDevices(prompt: true)
+            guard hasAdb || hasIOSTool else { return }   // the download prompt is up
+            // The listing's own error is already shown and says more than "no device".
+            if failure != nil, selectedDevice?.isReady != true { return }
+        }
+        guard let device = selectedDevice, device.isReady else { return explainNoCapture() }
         do {
-            let image = try ImageIngest.decode(try await adb.screencap(serial: device.id))
-            add([(image, Task { await adb.facts(serial: device.id, model: device.model) })], to: destination)
+            switch device {
+            case let .android(phone): try await capture(phone, to: destination)
+            case let .ios(phone): try await capture(phone, to: destination)
+            }
+        } catch {
+            report(error)
+            await refreshDevices(prompt: false)   // an unplugged phone leaves the menu right away
+        }
+    }
+
+    /// Screenshot first, the slow facts (density, activity, view tree) afterwards in the background.
+    private func capture(_ phone: AdbDevice, to destination: Destination) async throws {
+        guard let adb = adb() else { return }
+        let image = try ImageIngest.decode(try await adb.screencap(serial: phone.id))
+        add([(image, Task { await adb.facts(serial: phone.id, model: phone.model) })], to: destination)
+    }
+
+    /// iOS facts are a table lookup on the image size: nothing to wait for.
+    private func capture(_ phone: IOSDevice, to destination: Destination) async throws {
+        guard let idevice = idevice() else { return }
+        do {
+            let image = try ImageIngest.decode(try await idevice.screenshot(udid: phone.id))
+            let facts = idevice.facts(for: phone, imageSize: CGSize(width: image.width, height: image.height))
+            add([BoardFrame(image: image, facts: facts)], to: destination)
+        } catch UIBoardError.iosDeveloperModeDisabled {
+            captureSetupPrompt = .developerMode(phone)
+        }
+    }
+
+    /// The most specific reason Capture can't go ahead: the chosen (or only) device's state, else what to connect.
+    private func explainNoCapture() {
+        let blocked = selectedDevice ?? (devices.contains(where: \.isReady) ? nil : devices.first)
+        if case let .ios(phone) = blocked, phone.state == .developerModeDisabled {
+            captureSetupPrompt = .developerMode(phone)
+        } else if let blocked {
+            errorMessage = "\(blocked.name): \(blocked.statusHint ?? "not ready.")"
+        } else if !devices.isEmpty {
+            errorMessage = "Pick a device from the device menu."
+        } else if hasAdb && hasIOSTool {
+            errorMessage = "No device connected. Android: turn on USB debugging and connect it with a cable. iPhone or iPad: connect it with a cable, unlock it and tap “Trust This Computer”."
+        } else if hasAdb {
+            errorMessage = "No Android device connected. Turn on USB debugging in Developer Options, connect the phone with a cable, then allow USB debugging on it."
+        } else {
+            errorMessage = "No iPhone or iPad connected. Connect it with a cable, unlock it and tap “Trust This Computer”."
+        }
+    }
+
+    func install(_ tool: CaptureTool) async {
+        guard installing.insert(tool).inserted else { return }
+        do {
+            switch tool {
+            case .adb: _ = try await ToolInstaller.installAdb()
+            case .iosTool: _ = try await ToolInstaller.installIDeviceTools()
+            }
+        } catch {
+            installing.remove(tool)
+            return report(error)
+        }
+        installing.remove(tool)
+        show("\(tool.name) is ready — connect a device and capture")
+        await refreshDevices(prompt: false)
+    }
+
+    /// Developer Mode's switch stays hidden in Settings until something asks for it (Xcode, or this).
+    func revealDeveloperMode(on phone: IOSDevice) async {
+        guard let idevice = idevice() else { return }
+        do {
+            try await idevice.revealDeveloperMode(udid: phone.id)
+            errorMessage = "On “\(phone.name ?? "the iPhone")”, open Settings › Privacy & Security › Developer Mode and turn it on. The iPhone restarts; unlock it, confirm Turn On, then capture again."
         } catch {
             report(error)
         }
@@ -618,5 +783,4 @@ final class EditorModel {
 
 extension AdbDevice {
     var name: String { (model ?? id).replacingOccurrences(of: "_", with: " ") }
-    var menuTitle: String { isOnline ? "\(name) · \(id)" : "\(name) · \(id) — \(state)" }
 }

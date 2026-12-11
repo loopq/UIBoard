@@ -26,7 +26,7 @@ struct UIBoardApp: App {
         .defaultSize(width: 900, height: 640)
 
         Settings {
-            SettingsView()
+            SettingsView().environment(delegate.model)   // shares download state with the device menu
         }
     }
 }
@@ -95,11 +95,13 @@ struct UIBoardCommands: Commands {
             Divider()
             Button("Capture to New Tab") { Task { await model.capture(to: .newBoard) } }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(model.isCapturing)
             Button("Capture into This Board") {
                 let destination = model.here
                 Task { await model.capture(to: destination) }
             }
                 .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(model.isCapturing)
             Button("Refresh Devices") { Task { await model.refreshDevices(prompt: true) } }
                 .keyboardShortcut("r")
             Divider()

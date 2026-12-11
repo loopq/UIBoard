@@ -38,19 +38,13 @@ struct EditorView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             Menu {
-                if model.devices.isEmpty {
-                    Text("No devices")
-                }
-                ForEach(model.devices) { device in
-                    Toggle(device.menuTitle, isOn: Binding(get: { model.selectedSerial == device.id },
-                                                           set: { if $0 { model.select(device.id) } }))
-                        .disabled(!device.isOnline)
-                }
+                Section("Android") { androidItems }
+                Section("iOS") { iosItems }
                 Divider()
                 Button("Refresh") { Task { await model.refreshDevices(prompt: true) } }
             } label: {
-                Label(model.selectedDevice?.name ?? model.selectedSerial ?? "No Device",
-                      systemImage: model.selectedDevice?.isOnline == true ? "iphone" : "iphone.slash")
+                Label(model.selectedDevice?.name ?? "No Device",
+                      systemImage: model.selectedDevice?.isReady == true ? "iphone" : "iphone.slash")
             }
             .help("Device")
             Menu {
@@ -76,7 +70,7 @@ struct EditorView: View {
                 Label("Import", systemImage: "square.and.arrow.down")
             }
             .help("Import a review (⌘O) · images to a new tab (⌘⇧O) · images into this board (⌘⌥O)")
-            if model.isCapturing || model.isFetchingFacts {
+            if model.isCapturing || model.isFetchingFacts || !model.installing.isEmpty {
                 ProgressView().controlSize(.small)
             }
         }
@@ -102,6 +96,47 @@ struct EditorView: View {
             .disabled(!model.canExport)
             .help("Copy as one image with the notes, ready to paste into any chat (⇧⌘C)")
         }
+    }
+
+    @ViewBuilder private var androidItems: some View {
+        if !model.hasAdb {
+            downloadButton(.adb, title: "Download adb…")
+        } else if model.androidDevices.isEmpty {
+            Text("No Android device — turn on USB debugging and connect via USB")
+        } else {
+            ForEach(model.androidDevices) { phone in deviceItems(.android(phone)) }
+        }
+    }
+
+    @ViewBuilder private var iosItems: some View {
+        if !model.hasIOSTool {
+            downloadButton(.iosTool, title: "Download iOS Capture Tool…")
+        } else if model.iosDevices.isEmpty {
+            Text("No iPhone or iPad — connect via USB and tap Trust")
+        } else {
+            ForEach(model.iosDevices) { phone in
+                deviceItems(.ios(phone))
+                if phone.state == .developerModeDisabled {
+                    Button("Show Developer Mode on \(CaptureDevice.ios(phone).name)") {
+                        Task { await model.revealDeveloperMode(on: phone) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A device that can't be captured stays listed, disabled, with the reason under it.
+    @ViewBuilder private func deviceItems(_ device: CaptureDevice) -> some View {
+        Toggle(device.menuTitle, isOn: Binding(get: { model.selectedDeviceID == device.id },
+                                               set: { if $0 { model.select(device) } }))
+            .disabled(!device.isReady)
+        if let hint = device.statusHint { Text(hint) }
+    }
+
+    private func downloadButton(_ tool: CaptureTool, title: String) -> some View {
+        let busy = model.installing.contains(tool)
+        return Button(busy ? "Downloading \(tool.name)…" : title) { Task { await model.install(tool) } }
+            .disabled(busy)
     }
 }
 
@@ -132,11 +167,20 @@ private struct EditorAlerts: ViewModifier {
             } message: { prompt in
                 Text(updateMessage(prompt))
             }
-            .alert("adb not found", isPresented: $model.adbMissing) {
-                Button("Open Settings") { openSettings() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Install Android platform-tools, or choose the adb binary in Settings.")
+            .alert(setupTitle, isPresented: setupBinding, presenting: model.captureSetupPrompt) { prompt in
+                switch prompt {
+                case .noTools:
+                    Button("Download adb (Android)") { Task { await model.install(.adb) } }
+                    Button("Download iOS Capture Tool") { Task { await model.install(.iosTool) } }
+                    Button("Open Settings") { openSettings() }
+                    Button("Cancel", role: .cancel) {}
+                case let .developerMode(phone):
+                    Button("Show Toggle on iPhone") { Task { await model.revealDeveloperMode(on: phone) } }
+                        .keyboardShortcut(.defaultAction)
+                    Button("Cancel", role: .cancel) {}
+                }
+            } message: { prompt in
+                Text(setupMessage(prompt))
             }
             .alert("UIBoard", isPresented: errorBinding, presenting: model.errorMessage) { _ in
                 Button("OK") {}
@@ -158,6 +202,27 @@ private struct EditorAlerts: ViewModifier {
 
     private var updateBinding: Binding<Bool> {
         Binding(get: { model.updatePrompt != nil }, set: { if !$0 { model.updatePrompt = nil } })
+    }
+
+    private var setupBinding: Binding<Bool> {
+        Binding(get: { model.captureSetupPrompt != nil }, set: { if !$0 { model.captureSetupPrompt = nil } })
+    }
+
+    private var setupTitle: String {
+        switch model.captureSetupPrompt {
+        case .noTools: "Set up device capture"
+        case let .developerMode(phone): "Turn on Developer Mode on “\(CaptureDevice.ios(phone).name)”"
+        case nil: ""
+        }
+    }
+
+    private func setupMessage(_ prompt: CaptureSetupPrompt) -> String {
+        switch prompt {
+        case .noTools:
+            "UIBoard captures Android phones with adb and iPhones or iPads with its iOS Capture Tool. Download the one you need (about 16 MB / 6 MB), or choose a copy you already have in Settings."
+        case .developerMode:
+            "Capturing an iPhone needs Developer Mode, not Xcode.\n1. Click Show Toggle on iPhone.\n2. On the iPhone, open Settings › Privacy & Security › Developer Mode and turn it on.\n3. The iPhone restarts. Unlock it, confirm Turn On, then capture again."
+        }
     }
 
     private var errorBinding: Binding<Bool> {
