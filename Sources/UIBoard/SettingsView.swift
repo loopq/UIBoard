@@ -38,7 +38,7 @@ struct SettingsView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 24)
-            Text("adb is Google's Android SDK Platform-Tools; downloading it means you accept the [Android SDK License](https://developer.android.com/studio/terms). The iOS Capture Tool is [idevice v0.1.68](https://github.com/jkcoxson/idevice/releases/tag/v0.1.68) (MIT): the iPhone must trust this Mac and have Developer Mode on — no Xcode needed.")
+            Text("adb is Google's Android SDK Platform-Tools; downloading it means you accept the [Android SDK License](https://developer.android.com/studio/terms). The iOS Capture Tool is [idevice 49e9584](https://github.com/jkcoxson/idevice/tree/49e95846aede47a819177fcd51fcfbf92f1087a1) (MIT): the iPhone must trust this Mac and have Developer Mode on — no Xcode needed.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

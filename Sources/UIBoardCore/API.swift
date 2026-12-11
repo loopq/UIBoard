@@ -138,7 +138,8 @@ public enum ToolInstaller {
     }
 
     public static let androidSDKLicenseURL = URL(string: "https://developer.android.com/studio/terms")!
-    public static let ideviceReleaseURL = URL(string: "https://github.com/jkcoxson/idevice/releases/tag/v\(ToolInstallerImplementation.ideviceVersion)")!
+    /// The upstream source of the pinned build (an unreleased master commit, see ToolInstallerImplementation).
+    public static let ideviceReleaseURL = URL(string: "https://github.com/jkcoxson/idevice/tree/49e95846aede47a819177fcd51fcfbf92f1087a1")!
 
     /// Google's latest platform-tools; returns the installed adb.
     public static func installAdb() async throws -> URL {

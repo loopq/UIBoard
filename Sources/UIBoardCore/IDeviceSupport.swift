@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// idevice-tools prints Rust `Debug` output. Pinned to v0.1.68 (see ToolInstallerImplementation) so the shapes
-/// parsed here don't move under us.
+/// idevice-tools prints Rust `Debug` output. Pinned to upstream build 49e9584 (see ToolInstallerImplementation)
+/// so the shapes parsed here don't move under us.
 enum IDeviceParsers {
     static func stripANSI(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)

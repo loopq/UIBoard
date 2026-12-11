@@ -12,7 +12,11 @@ struct ToolPackage {
 }
 
 enum ToolInstallerImplementation {
-    static let ideviceVersion = "0.1.68"
+    /// Upstream master 49e95846aede (jktcp 0.1.8). v0.1.68, the last release, drops out-of-order TCP segments
+    /// without a duplicate ACK, so a 6.6 MB home-screen PNG waited on retransmit backoff for up to 13 s.
+    /// No release carries the fix yet, so the CI build is re-hosted, unmodified, on this repo's
+    /// `idevice-tools-49e9584` pre-release. Back to the official zip once upstream releases past 0.1.68.
+    static let ideviceBuild = "49e9584"
 
     static var supportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -20,7 +24,10 @@ enum ToolInstallerImplementation {
     }
 
     static var adbDirectory: URL { supportDirectory.appendingPathComponent("platform-tools", isDirectory: true) }
-    static var ideviceDirectory: URL { supportDirectory.appendingPathComponent("idevice-tools", isDirectory: true) }
+    /// Named after the build, so a Mac holding an older one finds nothing here and offers the download again.
+    static var ideviceDirectory: URL {
+        supportDirectory.appendingPathComponent("idevice-tools-\(ideviceBuild)", isDirectory: true)
+    }
 
     /// Signed by Google's Developer ID, not merely intact: an ad-hoc re-signed adb fails this.
     static let googleRequirement = #"=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV""#
@@ -39,21 +46,19 @@ enum ToolInstallerImplementation {
 
     static let idevice: ToolPackage = {
         #if arch(arm64)
-        let (arch, sha256) = ("arm", "fc4c2a74a3d2899bc33a7c2ed42d367e843b9dd6854bb3b1b257274b1ce712fa")
+        let (arch, sha256) = ("arm", "77aebbedd9aa6ffc2d45f75d20a08a486e793f428d1b0506b612e8bd44821c23")
         #else
-        let (arch, sha256) = ("intel", "ba27ffd646a06ac411e185607343a8e8da437d1fa52a24a2d7c6411d4d8d1447")
+        let (arch, sha256) = ("intel", "6593639e3f3463e96866bc1d22fc994449ae68cc6d76d292dea93a850c851154")
         #endif
-        let file = "idevice-tools-macos-\(arch)-v\(ideviceVersion).zip"
+        let tag = "idevice-tools-\(ideviceBuild)"
         return ToolPackage(
             name: "idevice-tools",
-            url: URL(string: "https://github.com/jkcoxson/idevice/releases/download/v\(ideviceVersion)/\(file)")!,
+            url: URL(string: "https://github.com/loopq/UIBoard/releases/download/\(tag)/idevice-tools-macos-\(arch).zip")!,
             sha256: sha256,
             executables: [IDeviceImplementation.toolsName, IDeviceImplementation.listName],
+            // The checksum pins the build (it still prints `0.1.68`); this only proves it runs on this Mac.
             verify: { staged in
-                let version = try await run(staged.appendingPathComponent(IDeviceImplementation.toolsName), ["--version"])
-                guard String(decoding: version, as: UTF8.self).contains(ideviceVersion) else {
-                    throw Failure("idevice-tools is not version \(ideviceVersion)")
-                }
+                try await run(staged.appendingPathComponent(IDeviceImplementation.toolsName), ["--version"])
             }
         )
     }()
