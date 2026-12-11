@@ -54,15 +54,42 @@ refs: [ref-1.png, ref-2.png]
 这个 icon 比设计稿明显偏大。
 ```
 
+iPhone / iPad 截图（`source: ios`）：
+
+```markdown
+---
+format: uiboard-review/1
+created: 2026-12-11T11:30:00+08:00
+image: runtime.png
+size: 828x1792
+source: ios
+device: Carl’s iPhone (iPhone12,1)
+scale: 2
+---
+
+# UI Review
+
+## #1
+
+- rect: 100,240,628,96
+- pt: 50.0,120.0,314.0,48.0
+- crop: crops/1.png @ 17,157
+
+按钮标题文字偏左，未居中对齐。
+```
+
 ## 字段
 
-- 没有值的字段整行省略。`source: adb` 以及 `device` / `density` / `activity` / `dp` / `views` 只在截图来自 ADB 时出现；粘贴、拖入、打开文件的截图没有这些行。
-- frontmatter 行顺序固定：`format, created, image, size, source, device, density, activity, figma, refs`。
+- 没有值的字段整行省略。`source` 只在截图来自设备时出现：`adb`（Android）或 `ios`（iPhone / iPad）。粘贴、拖入、打开文件的截图没有 `source` / `device` / `density` / `scale` / `activity` / `dp` / `pt` / `views` 这些行。
+- Android（`source: adb`）才有 `density` / `activity` / `dp` / `views` / `hierarchy.xml`；iOS（`source: ios`）才有 `scale` / `pt`，没有视图树和页面信息。
+- frontmatter 行顺序固定：`format, created, image, size, source, device, density, scale, activity, figma, refs`。
 - `created`：本地时区 ISO 8601，带偏移。
-- `device`：`型号 (serial)`，型号下划线转空格；没有型号时只写 serial。
+- `device`：Android 是 `型号 (serial)`，型号下划线转空格；iOS 是 `设备名 (机型代号)`，设备名是用户在手机上起的名字（原样，可能含括号），机型代号是 ProductType（如 `iPhone12,1`）。只有一方时只写那一方。不含 UDID。
+- `scale`：iOS 的有效倍率（像素 ÷ pt），最多 2 位小数，如 `2`、`3`、`2.88`（mini 实体屏）、`2.61`（Plus 实体屏）。按截图像素尺寸查表得出，查不到时没有 `scale` 也没有 `pt`。
 - `activity`：`dumpsys` 给出的 component 原样保留，形如 `包名/.相对类名` 或 `包名/完整类名`。
 - `rect: x,y,w,h`：runtime.png 像素坐标，原点左上，整数。`w=h=0` 表示 Pin（点）。
 - `dp: x,y,w,h`：`px × 160 / density`，四舍五入保留 1 位小数。
+- `pt: x,y,w,h`：`px ÷ scale`，四舍五入保留 1 位小数；就是 SwiftUI / UIKit 里写的 point 值。
 - `crop: 路径 @ ox,oy`：`ox,oy` 是 crop 左上角在 runtime 中的像素坐标。裁图范围 = rect 四周各外扩 `round(0.1 × 图宽)` 后与图片边界求交。
 - `views`：最多 3 个视图树节点，按命中度降序，`resource-id [类名 x,y,w,h]`，` · ` 分隔；类名取 class 最后一段；bounds 是 runtime 像素，且是**可见区域**（越出父容器的部分被裁掉）。
 - 描述：`## #N` 元数据列表之后的全部正文，原样保留，可以多行。
@@ -119,9 +146,9 @@ frames:
 ```
 
 - 帧用字母 A、B、C 标识（Z 之后是 AA、AB…），从左到右横排、顶对齐；帧之间与短帧下方是灰色填充 `#E5E5EA`。
-- 顶层 `size` 是拼图尺寸；每帧的 `offset` / `size` 是它在拼图中的位置与原始尺寸。设备相关行（`source/device/density/activity/hierarchy`）按帧给出，缺失就省略。
+- 顶层 `size` 是拼图尺寸；每帧的 `offset` / `size` 是它在拼图中的位置与原始尺寸。设备相关行（`source/device/density/scale/activity/hierarchy`）按帧给出，缺失就省略。同一画板里可以混排 Android 帧、iOS 帧和贴图帧，每帧按自己的 `source` 解读。
 - 问题编号在整个画板内连续；每个问题多一行 `frame`，其 `rect`、`crop` 原点、`views` bounds 都是**帧内**像素。在拼图 / annotated.png 中的位置 = 该帧 `offset` + 帧内坐标。
-- `dp` 用该帧的 density 换算，`views` 用该帧的 `hierarchy-X.xml` 命中；帧没有设备信息时这两行不出现。
+- `dp` 用该帧的 density 换算，`pt` 用该帧的 scale 换算，`views` 用该帧的 `hierarchy-X.xml` 命中；帧没有对应信息时这些行不出现。
 
 ## annotated.png 上的标记
 
