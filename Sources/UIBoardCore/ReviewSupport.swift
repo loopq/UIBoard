@@ -42,7 +42,10 @@ enum MarkdownRenderer {
             lines.append("- rect: \(integer(mark.rect.origin.x)),\(integer(mark.rect.origin.y)),\(integer(mark.rect.width)),\(integer(mark.rect.height))")
             if let density = frame.facts?.densityDpi {
                 let scale = 160.0 / Double(density)
-                lines.append("- dp: \(decimal(mark.rect.origin.x, scale: scale)),\(decimal(mark.rect.origin.y, scale: scale)),\(decimal(mark.rect.width, scale: scale)),\(decimal(mark.rect.height, scale: scale))")
+                lines.append("- dp: \(decimals(mark.rect) { $0 * scale })")
+            }
+            if let scale = frame.facts?.scale, scale > 0 {
+                lines.append("- pt: \(decimals(mark.rect) { $0 / scale })")
             }
             lines.append("- crop: crops/\(index + 1).png @ \(integer(crop.origin.x)),\(integer(crop.origin.y))")
             if frame.facts != nil, index < hits.count, !hits[index].isEmpty {
@@ -57,15 +60,34 @@ enum MarkdownRenderer {
 
     private static func factLines(_ facts: DeviceFacts?, indent: String) -> [String] {
         guard let facts else { return [] }
-        var lines = ["\(indent)source: adb"]
-        let model = facts.model?
-            .replacingOccurrences(of: "_", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let usableModel = model.flatMap { $0.isEmpty ? nil : $0 }
-        lines.append("\(indent)device: \(usableModel.map { "\($0) (\(facts.serial))" } ?? facts.serial)")
+        var lines = ["\(indent)source: \(facts.source.rawValue)"]
+        if let device = device(facts) { lines.append("\(indent)device: \(device)") }
         if let density = facts.densityDpi { lines.append("\(indent)density: \(density)") }
+        if let scale = facts.scale, scale > 0 { lines.append("\(indent)scale: \(trimmed(scale))") }
         if let activity = facts.activity, !activity.isEmpty { lines.append("\(indent)activity: \(activity)") }
         return lines
+    }
+
+    /// `model (serial)`, or whichever of the two exists. Android models come as `Pixel_7`; an iPhone's name is
+    /// the user's own ("Carl’s iPhone") and stays as is. Importer splits at the last " (".
+    private static func device(_ facts: DeviceFacts) -> String? {
+        let raw = facts.source == .adb ? facts.model?.replacingOccurrences(of: "_", with: " ") : facts.model
+        let parts = [raw, facts.serial]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        switch parts.count {
+        case 2: return "\(parts[0]) (\(parts[1]))"
+        case 1: return parts[0]
+        default: return nil
+        }
+    }
+
+    /// At most 2 decimals, no trailing zeros: 2, 2.88, 2.61.
+    private static func trimmed(_ value: Double) -> String {
+        var text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
     }
 
     private static func timestamp(_ date: Date) -> String {
@@ -79,8 +101,11 @@ enum MarkdownRenderer {
 
     private static func integer(_ value: CGFloat) -> Int { Int(value.rounded()) }
 
-    private static func decimal(_ value: CGFloat, scale: Double) -> String {
-        String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double(value) * scale)
+    /// `x,y,w,h` converted to dp or pt, 1 decimal each.
+    private static func decimals(_ rect: CGRect, _ convert: (Double) -> Double) -> String {
+        [rect.origin.x, rect.origin.y, rect.width, rect.height]
+            .map { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), convert(Double($0))) }
+            .joined(separator: ",")
     }
 
     private static func viewDescription(_ hit: ViewHit) -> String {

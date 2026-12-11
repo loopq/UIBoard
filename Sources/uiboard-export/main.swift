@@ -13,6 +13,8 @@ struct Spec: Decodable {
         var density: Int?
         var activity: String?
         var hierarchy: String?
+        var source: String?   // "adb" (default) or "ios"
+        var scale: Double?    // iOS points-to-pixels factor
     }
     struct MarkSpec: Decodable {
         var frame: Int?
@@ -42,12 +44,17 @@ func run() throws -> URL {
     guard !spec.frames.isEmpty else { throw Failure(description: "frames 不能为空") }
     guard !spec.marks.isEmpty else { throw Failure(description: "marks 不能为空") }
 
-    let frames: [Frame] = try spec.frames.map { f in
+    let frames: [Frame] = try spec.frames.enumerated().map { index, f in
         let image = try ImageIngest.decode(try readFile(f.image))
         let hierarchy = try f.hierarchy.map(readFile)
-        let hasFacts = f.serial != nil || f.density != nil || f.activity != nil || hierarchy != nil
+        guard let source = DeviceSource(rawValue: f.source ?? "adb") else {
+            throw Failure(description: "frame \(index) 的 source “\(f.source ?? "")” 只能是 adb 或 ios")
+        }
+        if let scale = f.scale, !(scale.isFinite && scale > 0) { throw Failure(description: "frame \(index) 的 scale 必须是正数") }
+        let hasFacts = f.serial != nil || f.model != nil || f.density != nil || f.activity != nil || hierarchy != nil
+            || f.source != nil || f.scale != nil
         let facts = hasFacts ? DeviceFacts(serial: f.serial ?? "", model: f.model, densityDpi: f.density,
-                                           activity: f.activity, hierarchyXML: hierarchy) : nil
+                                           activity: f.activity, hierarchyXML: hierarchy, source: source, scale: f.scale) : nil
         return Frame(image: image, facts: facts)
     }
     let marks: [Mark] = try spec.marks.enumerated().map { index, m in

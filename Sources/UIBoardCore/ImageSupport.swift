@@ -32,6 +32,23 @@ enum ImageCodec {
         return context.makeImage() ?? image
     }
 
+    /// Every pixel black: what idevice-tools returns for a phone whose screen is off. Drawn into 8-bit gray, so
+    /// any color space (Display P3 from iPhones), alpha or bit depth works; ~3 ms for an iPhone 11 screen.
+    /// Fails open: if no context fits, the image counts as not black and goes through.
+    static func isAllBlack(_ image: CGImage) -> Bool {
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn && pixels.allSatisfy { $0 == 0 }
+    }
+
     static func png(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(

@@ -22,6 +22,47 @@ final class AdbTests: XCTestCase {
         XCTAssertFalse(String(decoding: hierarchy, as: UTF8.self).contains("dumped to"))
     }
 
+    func testDevicesKeepMultiWordStatesAndSkipHeaderAndDaemonLines() throws {
+        let devices = AdbParsers.devices(try fixture("devices-l-states", extension: "txt", subdirectory: "adb"))
+        XCTAssertEqual(devices.map(\.id), ["29091FDH200FEN", "R5CW30ABCDE", "AUTH1", "CONN1", "192.168.1.20:5555",
+                                            "REC1", "SIDE1", "BOOT1", "RESC1", "37091JEHN"])
+        XCTAssertEqual(devices.map(\.state), ["no permissions", "unauthorized", "authorizing", "connecting", "offline",
+                                               "recovery", "sideload", "bootloader", "rescue", "device"])
+        XCTAssertEqual(devices[5].model, "Pixel_7")
+        XCTAssertEqual(devices.filter(\.isOnline).map(\.id), ["37091JEHN"])
+    }
+
+    func testDevicesWithoutHeaderOrWithoutDevices() {
+        XCTAssertEqual(AdbParsers.devices(Data("List of devices attached\n\n".utf8)), [])
+        XCTAssertEqual(AdbParsers.devices(Data()), [])
+        XCTAssertEqual(AdbParsers.devices(Data("serial device model:X\n".utf8)), [AdbDevice(id: "serial", model: "X", state: "device")])
+    }
+
+    func testStatusHintExplainsEveryStateButDevice() {
+        func hint(_ state: String) -> String? { AdbDevice(id: "s", model: nil, state: state).statusHint }
+        XCTAssertNil(hint("device"))
+        XCTAssertTrue(hint("unauthorized")?.contains("Allow USB debugging") == true)
+        XCTAssertTrue(hint("authorizing")?.hasPrefix("Connecting") == true)
+        XCTAssertTrue(hint("connecting")?.hasPrefix("Connecting") == true)
+        XCTAssertTrue(hint("offline")?.hasPrefix("Offline") == true)
+        XCTAssertTrue(hint("no permissions")?.hasPrefix("No permissions") == true)
+        XCTAssertTrue(hint("no permissions (user in plugdev group)")?.hasPrefix("No permissions") == true)
+        for mode in ["recovery", "sideload", "bootloader", "rescue"] {
+            XCTAssertEqual(hint(mode), "In \(mode) mode — boot into Android normally to capture.")
+        }
+        XCTAssertEqual(hint("detached"), "Device is detached — reconnect and try again.")
+    }
+
+    func testLocateTriesTheDownloadedAdbLast() {
+        let managed = ToolInstaller.managedAdbURL.path
+        let candidates = AdbImplementation.candidates(override: "/custom/adb", environment: ["ANDROID_HOME": "/sdk"])
+        XCTAssertEqual(candidates.first, "/custom/adb")
+        XCTAssertEqual(candidates.dropFirst().first, "/sdk/platform-tools/adb")
+        XCTAssertEqual(candidates.last, managed)
+        XCTAssertEqual(candidates.filter { $0 == managed }.count, 1)
+        XCTAssertTrue(managed.hasSuffix("/Library/Application Support/UIBoard/platform-tools/adb"), managed)
+    }
+
     func testHitTestRanksFramePinAndExcludesAndroidIds() throws {
         let hierarchy = try fixture("golden-hierarchy", extension: "xml")
         let frame = HitTest.views(for: CGRect(x: 96, y: 412, width: 888, height: 180), hierarchyXML: hierarchy)

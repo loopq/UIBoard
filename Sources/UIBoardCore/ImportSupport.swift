@@ -127,8 +127,9 @@ enum Importer {
     }
 
     private static func facts(_ spec: [String: String], in directory: URL) throws -> DeviceFacts? {
-        guard spec["source"] == "adb" else { return nil }
-        // "MI 9 (6e9b5937)" or just the serial; see MarkdownRenderer.factLines.
+        // An unknown source (from a newer UIBoard) is a plain image, as `adb`-only importers treat `ios`.
+        guard let raw = spec["source"], let source = DeviceSource(rawValue: raw) else { return nil }
+        // "MI 9 (6e9b5937)", "Carl’s iPhone (iPhone12,1)" or just one part; see MarkdownRenderer.device.
         let device = spec["device"] ?? ""
         var model: String?
         var serial = device
@@ -140,8 +141,13 @@ enum Importer {
             guard let density = Int(value), density > 0 else { throw Invalid("density “\(value)” is not a number") }
             return density
         }
+        let scale = try spec["scale"].map { value -> Double in
+            guard let scale = Double(value), scale.isFinite, scale > 0 else { throw Invalid("scale “\(value)” is not a number") }
+            return scale
+        }
         return DeviceFacts(serial: serial, model: model, densityDpi: density, activity: spec["activity"],
-                           hierarchyXML: try spec["hierarchy"].map { try file($0, in: directory) })
+                           hierarchyXML: try spec["hierarchy"].map { try file($0, in: directory) },
+                           source: source, scale: scale)
     }
 
     private static func numbers(_ value: String?, separator: Character, count: Int, what: String) throws -> [CGFloat] {

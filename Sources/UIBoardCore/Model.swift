@@ -15,19 +15,38 @@ public struct Mark: Equatable {
     public var isPin: Bool { rect.size == .zero }
 }
 
+public enum DeviceSource: String, Equatable, Sendable {
+    case adb
+    case ios
+}
+
+/// Android: `serial` is the adb serial, `model` the `model:` of `adb devices -l`.
+/// iOS: `serial` is the ProductType ("iPhone12,1", empty if unknown), `model` the DeviceName; never the UDID.
 public struct DeviceFacts: Equatable {
     public var serial: String
     public var model: String?
-    public var densityDpi: Int?
-    public var activity: String?
-    public var hierarchyXML: Data?
+    public var densityDpi: Int?       // Android only
+    public var activity: String?      // Android only
+    public var hierarchyXML: Data?    // Android only
+    public var source: DeviceSource
+    public var scale: Double?         // iOS only: effective points-to-pixels factor, e.g. 2, 3, 2.88
 
-    public init(serial: String, model: String? = nil, densityDpi: Int? = nil, activity: String? = nil, hierarchyXML: Data? = nil) {
+    public init(
+        serial: String,
+        model: String? = nil,
+        densityDpi: Int? = nil,
+        activity: String? = nil,
+        hierarchyXML: Data? = nil,
+        source: DeviceSource = .adb,
+        scale: Double? = nil
+    ) {
         self.serial = serial
         self.model = model
         self.densityDpi = densityDpi
         self.activity = activity
         self.hierarchyXML = hierarchyXML
+        self.source = source
+        self.scale = scale
     }
 }
 
@@ -88,6 +107,54 @@ public struct AdbDevice: Equatable, Identifiable {
     }
 
     public var isOnline: Bool { state == "device" }
+
+    /// Why a device can't be captured, in plain words; nil when it can.
+    public var statusHint: String? {
+        switch state {
+        case "device": nil
+        case "unauthorized": "Unauthorized — tap “Allow USB debugging” on the phone."
+        case "authorizing", "connecting": "Connecting — wait a moment and click Refresh."
+        case "offline": "Offline — reconnect the USB cable or toggle USB debugging."
+        case "recovery", "sideload", "bootloader", "rescue": "In \(state) mode — boot into Android normally to capture."
+        case _ where state.hasPrefix("no permissions"): "No permissions — reconnect USB and allow USB debugging on the phone."
+        default: "Device is \(state) — reconnect and try again."
+        }
+    }
+}
+
+public enum IOSDeviceState: Equatable, Sendable {
+    case ready
+    case developerModeDisabled
+    case untrusted
+    case unavailable(String)
+}
+
+public struct IOSDevice: Equatable, Identifiable, Sendable {
+    public var id: String               // UDID: only for talking to the device, never exported
+    public var name: String?            // DeviceName, e.g. "Carl’s iPhone"
+    public var productType: String?     // e.g. "iPhone12,1"
+    public var productVersion: String?  // e.g. "27.2"
+    public var state: IOSDeviceState
+
+    public init(id: String, name: String? = nil, productType: String? = nil, productVersion: String? = nil, state: IOSDeviceState) {
+        self.id = id
+        self.name = name
+        self.productType = productType
+        self.productVersion = productVersion
+        self.state = state
+    }
+
+    public var isReady: Bool { state == .ready }
+
+    /// Why a device can't be captured, in plain words; nil when it can.
+    public var statusHint: String? {
+        switch state {
+        case .ready: nil
+        case .developerModeDisabled: "Developer Mode is off — turn it on in Settings › Privacy & Security."
+        case .untrusted: "Not trusted — unlock the iPhone and tap “Trust This Computer”."
+        case let .unavailable(reason): "Unavailable — \(reason)"
+        }
+    }
 }
 
 public struct ViewHit: Equatable {
@@ -154,6 +221,11 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
     case exportFailed(String)
     case importFailed(String)
     case updateFailed(String)
+    case toolInstallFailed(String)
+    case iosScreenOff
+    case iosDeveloperModeDisabled
+    case iosUntrusted
+    case iosCaptureFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -166,6 +238,11 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
         case let .exportFailed(reason): "Export failed: \(reason)"
         case let .importFailed(reason): "Import failed: \(reason)"
         case let .updateFailed(reason): "Update failed: \(reason)"
+        case let .toolInstallFailed(reason): "Download failed: \(reason)"
+        case .iosScreenOff: "The iPhone screen is off. Wake and unlock it, then capture again."
+        case .iosDeveloperModeDisabled: "Developer Mode is off on the iPhone. Turn it on in Settings › Privacy & Security › Developer Mode."
+        case .iosUntrusted: "The iPhone doesn't trust this Mac yet. Unlock it and tap “Trust This Computer”."
+        case let .iosCaptureFailed(reason): "iPhone capture failed: \(reason)"
         }
     }
 }

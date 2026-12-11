@@ -1,14 +1,18 @@
 import Foundation
 
 enum AdbParsers {
+    /// `serial state… key:value…`. The state can be several words ("no permissions", maybe followed by a
+    /// parenthesized help text), so it is every token up to the first `key:value` or `(`.
     static func devices(_ data: Data) -> [AdbDevice] {
-        lines(data).dropFirst().compactMap { line in
+        lines(data).compactMap { line in
+            guard !line.hasPrefix("List of devices attached"), !line.hasPrefix("*") else { return nil }
             let fields = line.split(whereSeparator: \Character.isWhitespace).map(String.init)
-            guard fields.count >= 2 else { return nil }
+            let state = fields.dropFirst().prefix { !$0.contains(":") && !$0.hasPrefix("(") }.joined(separator: " ")
+            guard !state.isEmpty else { return nil }
             let model = fields.dropFirst(2)
                 .first(where: { $0.hasPrefix("model:") })
                 .map { String($0.dropFirst("model:".count)) }
-            return AdbDevice(id: fields[0], model: model, state: fields[1])
+            return AdbDevice(id: fields[0], model: model, state: state)
         }
     }
 
@@ -49,8 +53,14 @@ struct AdbImplementation {
     let executable: URL
 
     static func locate(override: String?) -> URL? {
-        let fileManager = FileManager.default
-        let environment = ProcessInfo.processInfo.environment
+        candidates(override: override, environment: ProcessInfo.processInfo.environment).lazy
+            .map { URL(fileURLWithPath: $0) }
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+    }
+
+    /// The downloaded adb comes last: adb clients of different versions kill each other's server on port 5037,
+    /// so any adb the Mac already has (Android Studio, Homebrew) must win.
+    static func candidates(override: String?, environment: [String: String]) -> [String] {
         var paths: [String] = []
         if let override, !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             paths.append((override as NSString).expandingTildeInPath)
@@ -62,14 +72,15 @@ struct AdbImplementation {
             ("~/Library/Android/sdk/platform-tools/adb" as NSString).expandingTildeInPath,
             "/opt/homebrew/bin/adb",
             "/usr/local/bin/adb",
+            ToolInstaller.managedAdbURL.path,
         ]
-        return paths.lazy
-            .map { URL(fileURLWithPath: $0) }
-            .first(where: { fileManager.isExecutableFile(atPath: $0.path) })
+        return paths
     }
 
+    /// 15 s: a cold start forks the server, which waits up to 3 s for USB devices, and a freshly downloaded adb
+    /// is scanned by XProtect on its first run.
     func devices() async throws -> [AdbDevice] {
-        let result = try await checkedRun(args: ["devices", "-l"], timeout: 5)
+        let result = try await checkedRun(args: ["devices", "-l"], timeout: 15)
         return AdbParsers.devices(result)
     }
 

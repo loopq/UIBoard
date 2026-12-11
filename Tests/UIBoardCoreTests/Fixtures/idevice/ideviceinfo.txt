@@ -1,0 +1,51 @@
+Ok(String("27.2"))
+Ok(false)
+"com.apple.mobile.lockdown"
+Ok(
+    Dictionary(
+        {
+            "ActivationState": String(
+                "Activated",
+            ),
+            "BasebandKeyHashInformation": Dictionary(
+                {
+                    "SKeyStatus": Integer(
+                        0,
+                    ),
+                },
+            ),
+            "CarrierBundleInfoArray": Array(
+                [
+                    Dictionary(
+                        {
+                            "CFBundleIdentifier": String(
+                                "com.apple.carrier",
+                            ),
+                        },
+                    ),
+                ],
+            ),
+            "DeviceClass": String(
+                "iPhone",
+            ),
+            "DeviceName": String(
+                "Carl’s iPhone",
+            ),
+            "DieID": Integer(
+                1234567890,
+            ),
+            "ProductName": String(
+                "iPhone OS",
+            ),
+            "ProductType": String(
+                "iPhone12,1",
+            ),
+            "ProductVersion": String(
+                "27.2",
+            ),
+            "UniqueDeviceID": String(
+                "00008030-0000000000000000",
+            ),
+        },
+    ),
+)

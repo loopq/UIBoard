@@ -1,0 +1,26 @@
+[
+    UsbmuxdDevice {
+        connection_type: Usb,
+        udid: "00008030-0000000000000001",
+        device_id: 2,
+    },
+    UsbmuxdDevice {
+        connection_type: Network(
+            192.168.1.20,
+        ),
+        udid: "00008110-0000000000000002",
+        device_id: 3,
+    },
+    UsbmuxdDevice {
+        connection_type: Usb,
+        udid: "00008110-0000000000000002",
+        device_id: 4,
+    },
+    UsbmuxdDevice {
+        connection_type: Network(
+            192.168.1.21,
+        ),
+        udid: "00008030-0000000000000001",
+        device_id: 5,
+    },
+]

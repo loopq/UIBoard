@@ -126,3 +126,69 @@ public enum Updates {
         try await UpdateImplementation.install(release, over: app)
     }
 }
+
+/// One-click downloads of the capture tools into ~/Library/Application Support/UIBoard, for Macs without them.
+public enum ToolInstaller {
+    public static var managedAdbURL: URL {
+        ToolInstallerImplementation.adbDirectory.appendingPathComponent("adb")
+    }
+
+    public static var managedIDeviceDir: URL {
+        ToolInstallerImplementation.ideviceDirectory
+    }
+
+    public static let androidSDKLicenseURL = URL(string: "https://developer.android.com/studio/terms")!
+    public static let ideviceReleaseURL = URL(string: "https://github.com/jkcoxson/idevice/releases/tag/v\(ToolInstallerImplementation.ideviceVersion)")!
+
+    /// Google's latest platform-tools; returns the installed adb.
+    public static func installAdb() async throws -> URL {
+        try await ToolInstallerImplementation.install(ToolInstallerImplementation.adb, at: ToolInstallerImplementation.adbDirectory)
+            .appendingPathComponent("adb")
+    }
+
+    /// idevice-tools at the pinned version, for this Mac's CPU; returns the installed idevice-tools.
+    public static func installIDeviceTools() async throws -> URL {
+        try await ToolInstallerImplementation.install(ToolInstallerImplementation.idevice, at: ToolInstallerImplementation.ideviceDirectory)
+            .appendingPathComponent(IDeviceImplementation.toolsName)
+    }
+}
+
+/// iPhone / iPad over USB without Xcode: idevice-tools talks DVT through CoreDeviceProxy.
+public struct IDevice {
+    public let toolsExecutable: URL
+    public let listExecutable: URL
+
+    /// `override` may name idevice-tools itself or the directory holding it and idevice_id.
+    public static func locate(override: String?) -> IDevice? {
+        IDeviceImplementation.locate(override: override).map { IDevice(toolsExecutable: $0.tools, listExecutable: $0.list) }
+    }
+
+    public init(toolsExecutable: URL, listExecutable: URL) {
+        self.toolsExecutable = toolsExecutable
+        self.listExecutable = listExecutable
+    }
+
+    public func devices() async throws -> [IOSDevice] {
+        try await implementation.devices()
+    }
+
+    /// Makes Settings › Privacy & Security show the Developer Mode switch, which stays hidden until Xcode or
+    /// this asks for it.
+    public func revealDeveloperMode(udid: String) async throws {
+        try await implementation.revealDeveloperMode(udid: udid)
+    }
+
+    /// Native-resolution PNG. A screen that is off yields an all-black image, rejected as `iosScreenOff`.
+    public func screenshot(udid: String) async throws -> Data {
+        try await implementation.screenshot(udid: udid)
+    }
+
+    public func facts(for device: IOSDevice, imageSize: CGSize) -> DeviceFacts {
+        DeviceFacts(serial: device.productType ?? "", model: device.name, source: .ios,
+                    scale: IOSDeviceScale.scale(for: imageSize))
+    }
+
+    private var implementation: IDeviceImplementation {
+        IDeviceImplementation(tools: toolsExecutable, list: listExecutable)
+    }
+}
