@@ -9,12 +9,21 @@ enum Prefs {
     static let lastDeviceSerial = "lastDeviceSerial"   // before iOS: only an adb serial was remembered
     static let lastSelectedDeviceID = "lastSelectedDeviceID"
     static let lastUpdateCheck = "lastUpdateCheck"
+    static let updateLaterVersion = "updateLaterVersion"   // the version put off with Later, and when
+    static let updateLaterAt = "updateLaterAt"
     static let updateRepo = "loopq/UIBoard"
     static let defaultWorkspace = "~/UIReview"
 
     static var workspaceURL: URL {
         let path = UserDefaults.standard.string(forKey: workspacePath) ?? defaultWorkspace
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    /// Reviews under the workspace are UIBoard's own and are rewritten in place; one opened from anywhere else (a
+    /// colleague's copy, an AITest run) is left alone, and its first export makes a new folder in the workspace.
+    static func ownsReview(_ directory: URL) -> Bool {
+        let workspace = workspaceURL.resolvingSymlinksInPath().path
+        return directory.resolvingSymlinksInPath().path.hasPrefix(workspace + "/")
     }
 
     static let reportEndpoint = URL(string: "https://log.loopq.cn/uiboard/report")!
@@ -139,6 +148,8 @@ struct Board: Identifiable {
     var viewport: Viewport?
     private(set) var revision = 0
     var exportedRevision: Int?
+    /// The review folder this tab writes to: where it was last exported, or the one it was opened from. Not an edit.
+    var folder: URL?
 
     var isExported: Bool { exportedRevision == revision }
 
@@ -183,7 +194,8 @@ final class EditorModel {
     var updatePrompt: UpdatePrompt?
     var isUpdating = false
     var exportedURL: URL?
-    var lastExport: URL?
+    /// Bumped by every export. History rescans on it and reloads thumbnails: an export may rewrite a folder in place.
+    var exports = 0
     /// Every alert lands in the diagnostic log, whichever of the many call sites set it.
     var errorMessage: String? {
         didSet { if let errorMessage { ProblemReports.record("error: \(errorMessage)") } }
@@ -312,7 +324,7 @@ final class EditorModel {
         var failures: [String] = []
         for directory in directories {
             do {
-                add(review: try await Task.detached { try ReviewImporter.load(directory) }.value)
+                add(review: try await Task.detached { try ReviewImporter.load(directory) }.value, folder: Prefs.ownsReview(directory) ? directory : nil)
             } catch {
                 failures.append(error.localizedDescription)
             }
@@ -332,13 +344,14 @@ final class EditorModel {
         open(items.images + ImageSource.read(ImageSource.imageFiles(imageFolders)), to: destination)
     }
 
-    private func add(review: Review) {
+    private func add(review: Review, folder: URL?) {
         boardCounter += 1
         var board = Board(number: boardCounter, frames: review.frames.map { BoardFrame(image: $0.image, facts: $0.facts) })
         board.marks = review.marks
         board.refs = review.refs
         board.figmaURL = review.figmaURL
         board.exportedRevision = board.revision   // identical to what is on disk: clean until edited
+        board.folder = folder
         boards.append(board)
         currentID = board.id
         draft = nil
@@ -742,11 +755,21 @@ final class EditorModel {
                             marks: snapshot.marks, refs: snapshot.refs,
                             figmaURL: snapshot.figmaURL.trimmingCharacters(in: .whitespacesAndNewlines))
         let workspace = Prefs.workspaceURL
+        let folder = snapshot.folder
         do {
-            let url = try await Task.detached { try ReviewExporter.export(review, workspace: workspace, now: Date()) }.value
-            if let i = boards.firstIndex(where: { $0.id == board.id }) { boards[i].exportedRevision = snapshot.revision }
+            let url = try await Task.detached {
+                // The tab's own folder is rewritten in place; a first export, or one whose folder is gone, makes a new one.
+                if let folder, FileManager.default.fileExists(atPath: folder.appendingPathComponent("review.md").path) {
+                    return try ReviewExporter.export(review, replacing: folder, now: Date())
+                }
+                return try ReviewExporter.export(review, workspace: workspace, now: Date())
+            }.value
+            if let i = boards.firstIndex(where: { $0.id == board.id }) {
+                boards[i].exportedRevision = snapshot.revision
+                boards[i].folder = url
+            }
             exportedURL = url
-            lastExport = url
+            exports += 1
         } catch {
             report(error)
         }

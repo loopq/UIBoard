@@ -11,12 +11,13 @@ extension EditorModel {
     var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev" }
     var isReleaseBuild: Bool { appVersion.wholeMatch(of: #/\d+\.\d+\.\d+/#) != nil }
 
-    /// Automatic checks run at most once a day, stay silent unless there is an update, and skip dev builds.
+    /// Automatic checks run on launch and whenever UIBoard comes to the front (it is often left open for days), hit the
+    /// network at most once an hour, skip dev builds, and stay silent unless there is an update not put off today.
     func checkForUpdates(manual: Bool) async {
         guard !isUpdating else { return }
         if !manual {
             let last = UserDefaults.standard.object(forKey: Prefs.lastUpdateCheck) as? Date ?? .distantPast
-            guard isReleaseBuild, Date().timeIntervalSince(last) >= 24 * 60 * 60 else { return }
+            guard isReleaseBuild, updatePrompt == nil, Date().timeIntervalSince(last) >= 60 * 60 else { return }
         }
         isUpdating = true
         defer { isUpdating = false }
@@ -24,7 +25,7 @@ extension EditorModel {
             let release = try await Updates.latest(repo: Prefs.updateRepo)
             UserDefaults.standard.set(Date(), forKey: Prefs.lastUpdateCheck)
             if Updates.isNewer(release.version, than: appVersion) {
-                updatePrompt = .available(release)
+                if manual || !isPutOff(release.version) { updatePrompt = .available(release) }
             } else if manual {
                 show(isReleaseBuild ? "UIBoard \(appVersion) is up to date"
                                     : "Development build — the latest release is \(release.version)")
@@ -32,6 +33,19 @@ extension EditorModel {
         } catch {
             if manual { report(error) }
         }
+    }
+
+    /// Later (or Esc): automatic checks keep quiet about this version for a day; a newer one still prompts.
+    func putOff(_ release: Release) {
+        UserDefaults.standard.set(release.version, forKey: Prefs.updateLaterVersion)
+        UserDefaults.standard.set(Date(), forKey: Prefs.updateLaterAt)
+    }
+
+    private func isPutOff(_ version: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: Prefs.updateLaterVersion) == version,
+              let at = defaults.object(forKey: Prefs.updateLaterAt) as? Date else { return false }
+        return Date().timeIntervalSince(at) < 24 * 60 * 60
     }
 
     func installUpdate(_ release: Release) async {

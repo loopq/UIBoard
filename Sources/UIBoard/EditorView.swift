@@ -24,6 +24,9 @@ struct EditorView: View {
         .toolbar { toolbar }
         .task { await model.refreshDevices(prompt: false) }
         .task { await model.checkForUpdates(manual: false) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.checkForUpdates(manual: false) }
+        }
         .onAppear {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] event in
                 MainActor.assumeIsolated { model.consumes(event) } ? nil : event
@@ -160,7 +163,7 @@ private struct EditorAlerts: ViewModifier {
                     Button("Install and Relaunch") { Task { await model.installUpdate(release) } }
                         .keyboardShortcut(.defaultAction)
                     Button("Release Notes") { NSWorkspace.shared.open(release.page) }
-                    Button("Later", role: .cancel) {}
+                    Button("Later", role: .cancel) { model.putOff(release) }
                 case let .failed(release, _):
                     Button("Open Release Page") { NSWorkspace.shared.open(release.page) }
                     Button("Cancel", role: .cancel) {}

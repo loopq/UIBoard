@@ -31,13 +31,14 @@ struct HistoryView: View {
             }
         }
         .frame(minWidth: 600, minHeight: 400)
-        .task(id: model.lastExport) {
+        .task(id: model.exports) {
             days = HistoryScanner.scan(workspace: Prefs.workspaceURL)
         }
     }
 }
 
 private struct HistoryCell: View {
+    @Environment(EditorModel.self) private var model
     let item: HistoryItem
     @State private var thumbnail: CGImage?
     @State private var hovering = false
@@ -76,7 +77,8 @@ private struct HistoryCell: View {
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(annotated) }
         .help(item.dir.tildePath)
-        .task(id: item.dir) {
+        // Keyed on exports too: re-exporting a tab rewrites its folder in place, under the same path.
+        .task(id: [item.dir.path, String(model.exports)]) {
             let url = annotated
             thumbnail = await Task.detached { Self.loadThumbnail(url) }.value
         }
