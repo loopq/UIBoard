@@ -59,6 +59,7 @@ struct InspectorView: View {
                                   selected: board.selected == index,
                                   focus: $focusedCard,
                                   onSelect: { model.updateCurrent { $0.selected = index } },
+                                  onZoom: { withAnimation(.zoom) { model.zoom(toMark: index) } },
                                   onDelete: { model.deleteMark(at: index) })
                             .id(index)
                     }
@@ -87,26 +88,32 @@ private struct IssueCard: View {
     let selected: Bool
     var focus: FocusState<Int?>.Binding
     let onSelect: () -> Void
+    let onZoom: () -> Void
     let onDelete: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 4) {
-                Text("\(index + 1)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(Color(rgb: Palette.rgb(at: index))))
-                if let frameLabel {
-                    Text(frameLabel)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 16)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.ctrl))
-                        .help("Frame \(frameLabel)")
+            Button(action: onZoom) {
+                VStack(spacing: 4) {
+                    Text("\(index + 1)")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color(rgb: Palette.rgb(at: index))))
+                    if let frameLabel {
+                        Text(frameLabel)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 16)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.ctrl))
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help("Zoom to #\(index + 1)\(frameLabel.map { " (frame \($0))" } ?? "") · click again for the whole board")
+            .accessibilityLabel("Zoom to issue \(index + 1)")
             TextField("Describe what looks wrong", text: $note, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(2...10)

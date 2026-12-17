@@ -128,7 +128,7 @@ struct Guide: Identifiable {
 
 /// Preview-only zoom: `scale` in view points per board pixel, `center` the board pixel shown at the canvas focus.
 /// nil = fit the whole board, the default and where zooming out lands. Never exported, never counted as an edit.
-struct Viewport {
+struct Viewport: Equatable {
     var scale: CGFloat
     var center: CGPoint
 }
@@ -531,6 +531,17 @@ final class EditorModel {
     func zoom(toFrame index: Int) {
         guard let geometry, geometry.frames.indices.contains(index) else { return }
         updateCurrent { $0.viewport = geometry.focusing(index) }
+    }
+
+    /// The number on an issue card: select the mark and zoom to it. Clicked again with the view untouched since,
+    /// back to the whole board.
+    func zoom(toMark index: Int) {
+        guard let geometry, let marks = current?.marks, marks.indices.contains(index) else { return }
+        let target = geometry.focusing(marks[index])
+        updateCurrent {
+            $0.selected = index
+            $0.viewport = $0.viewport == target ? nil : target
+        }
     }
 
     /// Smart zoom (two-finger double tap): back to fit when zoomed in, else the frame under the pointer;

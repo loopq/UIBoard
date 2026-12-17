@@ -71,6 +71,7 @@ struct BoardGeometry {
     let slot: CGRect      // board pixels
     let fit: CGFloat      // the whole board fits
     let fill: CGFloat     // the largest frame, header included, just fills the canvas: where a frame gets focused
+    let room: CGSize      // the canvas area content may fill, in view points
     let maxScale: CGFloat // hard limit: `pixelLimit`, or `fill` for images small enough to pass it already
     let focus: CGPoint    // view position of the viewport center
     let center: CGPoint   // board pixel shown at `focus`
@@ -86,6 +87,7 @@ struct BoardGeometry {
         let bounds = frames.reduce(slot) { $0.union($1) }
         let inset = rulers ? Self.ruler : 0
         let room = CGSize(width: size.width - inset - 48, height: size.height - inset - 48 - Self.header)
+        self.room = room
         fit = max(min(room.width / bounds.width, room.height / bounds.height), 0.01)
         fill = max(frames.map { min(room.width / $0.width, room.height / $0.height) }.min() ?? fit, fit)
         maxScale = max(fill, Self.pixelLimit)
@@ -120,6 +122,18 @@ struct BoardGeometry {
 
     func focusing(_ index: Int) -> Viewport? {
         isZoomable ? Viewport(scale: fill, center: CGPoint(x: frames[index].midX, y: frames[index].midY)) : nil
+    }
+
+    /// The mark's crop (the mark plus 10% of the frame width around it, as exported) fills the canvas, centered on
+    /// the mark: small icons get readable, a big mark still shows at least its whole frame filling the canvas.
+    func focusing(_ mark: Mark) -> Viewport? {
+        guard frames.indices.contains(mark.frame) else { return nil }
+        let frame = frames[mark.frame]
+        let crop = Crop.rect(for: mark, in: frame.size)
+        let wanted = min(room.width / crop.width, room.height / crop.height)   // +inf for an empty crop: capped below
+        let scale = min(max(wanted, fill), maxScale)
+        guard scale > fit * 1.001 else { return nil }
+        return Viewport(scale: scale, center: CGPoint(x: frame.minX + mark.rect.midX, y: frame.minY + mark.rect.midY))
     }
 
     /// The frame horizontally closest to `point`: 0 inside a frame, so a wide frame never loses to a narrow neighbour.
