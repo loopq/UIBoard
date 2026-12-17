@@ -193,3 +193,34 @@ public struct IDevice {
         IDeviceImplementation(tools: toolsExecutable, list: listExecutable)
     }
 }
+
+/// "Report a Problem…": a local diagnostic log, and a report built from it that the user sends by hand.
+public enum ProblemReports {
+    public static let defaultLogURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Logs/UIBoard/uiboard.log")
+
+    /// Until this is called `record` does nothing, so tests and `uiboard-export` never write the user's log.
+    public static func startLogging(to url: URL = defaultLogURL) {
+        DiagnosticLog.shared.start(at: url)
+    }
+
+    /// Appends `<ISO 8601 UTC> <event>`, folded into one line.
+    public static func record(_ event: String) {
+        DiagnosticLog.shared.record(event)
+    }
+
+    public static func lastError() -> String? {
+        DiagnosticLog.shared.lastError()
+    }
+
+    /// Takes the log tail first, then the adb diagnostics; never talks to the adb server. `description` comes
+    /// prefilled with the last error, `name` empty.
+    public static func collect(installID: String, appVersion: String, adb: URL?, devices: String) async -> ProblemReport {
+        await ProblemReportBuilder.collect(installID: installID, appVersion: appVersion, adb: adb, devices: devices)
+    }
+
+    /// Sends `report.redacted()` as one line of JSON; anything but a 2xx throws `reportFailed`.
+    public static func send(_ report: ProblemReport, to endpoint: URL) async throws {
+        try await ProblemReportBuilder.send(report, to: endpoint)
+    }
+}

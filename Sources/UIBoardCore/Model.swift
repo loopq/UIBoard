@@ -211,6 +211,23 @@ public enum Palette {
     public static func rgb(at index: Int) -> UInt32 { rgb[index % rgb.count] }
 }
 
+/// What "Report a Problem…" sends: a snapshot of this Mac's diagnostics taken when the form opens, plus what the
+/// user types. Everything that leaves the Mac goes through `redacted()` (home folder → `~`, iOS UDIDs → `<udid>`).
+public struct ProblemReport: Codable, Equatable, Sendable {
+    public let id: String            // 8 hex digits, for the user to quote
+    public let time: Date
+    public let app: String           // "uiboard", the VictoriaLogs stream
+    public let installID: String
+    public let appVersion: String
+    public let system: String
+    public let lastError: String?
+    public let adb: String           // which adb UIBoard uses, every candidate's version, the running server's binary
+    public let devices: String       // the device menu as the UI sees it, never a UDID
+    public let log: String           // tail of the local diagnostic log
+    public var description: String   // what happened, typed by the user
+    public var name: String?
+}
+
 public enum UIBoardError: Error, Equatable, LocalizedError {
     case notImplemented
     case imageDecodeFailed
@@ -226,6 +243,7 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
     case iosUntrusted
     case iosCaptureFailed(String)
     case adbCaptureFailed(String)
+    case reportFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -243,6 +261,7 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
         case .iosUntrusted: "The iPhone doesn't trust this Mac yet. Unlock it and tap “Trust This Computer”."
         case let .iosCaptureFailed(reason): "iPhone capture failed: \(reason)"
         case let .adbCaptureFailed(reason): "Android capture failed: \(reason)"
+        case let .reportFailed(reason): "Report failed: \(reason)"
         }
     }
 }
