@@ -57,16 +57,36 @@ enum AdbParsers {
         return Data(data[start.lowerBound..<end.upperBound])
     }
 
-    /// Why output without a complete PNG failed: a PNG cut short, or no text at all, means the connection
-    /// dropped; any other text is the device's own message.
+    private static let screencapExitMarker = "uiboard-screencap-exit="
+
+    /// exec-out drops the device's exit status, so a screencap that exits 1 without a word (Android ≤ 11 with a
+    /// FLAG_SECURE window on screen) would look exactly like a dropped connection. The device appends a status line
+    /// only when screencap fails; a good capture's output is unchanged.
+    static let screencapCommand = "screencap -p || echo \(screencapExitMarker)$?"
+
+    /// Splits off the status line `screencapCommand` appends on failure. `failed` is false when the device never got
+    /// that far, e.g. the connection dropped.
+    static func screencapExit(_ data: Data) -> (output: Data, failed: Bool) {
+        guard let marker = data.range(of: Data(screencapExitMarker.utf8), options: .backwards),
+              marker.lowerBound == data.startIndex || data[marker.lowerBound - 1] == UInt8(ascii: "\n"),
+              Int(String(decoding: data[marker.upperBound...], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) != nil
+        else { return (data, false) }
+        return (data[..<marker.lowerBound], true)
+    }
+
+    /// Why output without a complete PNG failed: text is the device's own message; a silent failure is a screen
+    /// that blocks screenshots; no answer, or a PNG cut short, means the connection dropped.
     static func screencapFailure(_ data: Data) -> String {
-        let text = data.range(of: pngSignature) == nil
-            ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let (output, failed) = screencapExit(data)
+        let text = output.range(of: pngSignature) == nil
+            ? String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
-        guard !text.isEmpty else {
-            return "the connection to the phone dropped. Check the USB cable, and quit other tools that bring their own adb (scrcpy, phone assistants, another Android SDK), then capture again."
+        if !text.isEmpty {
+            return String(text.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return String(text.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return failed
+            ? "this screen blocks screenshots (FLAG_SECURE), so the phone refused to capture it. If it's your app, turn FLAG_SECURE off (a debug build or the app's dev mode), reopen the screen, then capture again."
+            : "the connection to the phone dropped. Check the USB cable, and quit other tools that bring their own adb (scrcpy, phone assistants, another Android SDK), then capture again."
     }
 
     private static func lines(_ data: Data) -> [Substring] {
@@ -113,13 +133,15 @@ struct AdbImplementation {
         return AdbParsers.devices(result)
     }
 
-    /// A dropped connection returns rc=0 with no complete PNG, so that case is retried once; a non-zero exit or a
-    /// timeout is a real failure and is thrown as is.
+    /// A dropped connection returns rc=0 with no complete PNG and no status from the device, so that case is retried
+    /// once. A failure the device reported is final; a non-zero adb exit or a timeout is thrown as is.
     func screencap(serial: String) async throws -> Data {
-        let args = ["-s", serial, "exec-out", "screencap", "-p"]
-        if let png = AdbParsers.png(try await checkedRun(args: args, timeout: 10)) { return png }
-        try await Task.sleep(for: .seconds(retryDelay))
-        let output = try await checkedRun(args: args, timeout: 10)
+        let args = ["-s", serial, "exec-out", AdbParsers.screencapCommand]
+        var output = try await checkedRun(args: args, timeout: 10)
+        if AdbParsers.png(output) == nil, !AdbParsers.screencapExit(output).failed {
+            try await Task.sleep(for: .seconds(retryDelay))
+            output = try await checkedRun(args: args, timeout: 10)
+        }
         if let png = AdbParsers.png(output) { return png }
         throw UIBoardError.adbCaptureFailed(AdbParsers.screencapFailure(output))
     }

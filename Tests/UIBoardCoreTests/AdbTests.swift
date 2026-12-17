@@ -140,7 +140,7 @@ final class AdbTests: XCTestCase {
         #!/bin/sh
         case "$*" in
           "devices -l") printf 'List of devices attached\\nserial device model:Pixel_7\\n' ;;
-          *"screencap -p") cat '\(directory.path)/shot.png' ;;
+          *"screencap -p"*) cat '\(directory.path)/shot.png' ;;
           *"failure"*"wm density") exit 2 ;;
           *"failure"*"dumpsys activity activities"*) printf 'topResumedActivity=x com.example/.MainActivity y\\n' ;;
           *"failure"*"uiautomator dump /dev/tty") printf '<hierarchy></hierarchy>trailer' ;;
@@ -217,6 +217,28 @@ final class AdbTests: XCTestCase {
         XCTAssertEqual(truncated, String(repeating: "x", count: 300))
     }
 
+    func testScreencapReturnsThePNGFromTheDevice() async throws {
+        let (adb, calls) = try deviceAdb(screencap: "cat shot.png")
+        let screenshot = try await adb.screencap(serial: "s")
+        XCTAssertEqual(screenshot, Self.png)
+        XCTAssertEqual(calls(), 1)
+    }
+
+    func testScreencapReportsAScreenThatBlocksScreenshots() async throws {
+        // Android ≤ 11 with a FLAG_SECURE window on screen: screencap exits 1 and prints nothing.
+        let (adb, calls) = try deviceAdb(screencap: "exit 1")
+        let reason = await captureFailure(adb)
+        XCTAssertTrue(reason?.hasPrefix("this screen blocks screenshots (FLAG_SECURE)") == true, reason ?? "nil")
+        XCTAssertEqual(calls(), 1)
+    }
+
+    func testScreencapShowsWhyTheDeviceFailed() async throws {
+        let (adb, calls) = try deviceAdb(screencap: "echo 'Capturing failed.' >&2; exit 1")
+        let reason = await captureFailure(adb)
+        XCTAssertEqual(reason, "Capturing failed.")
+        XCTAssertEqual(calls(), 1)
+    }
+
     func testScreencapDoesNotRetryAFailedCommand() async throws {
         let (adb, calls) = try screencapAdb([Data("error: device 's' not found\n".utf8)], status: 1)
         do {
@@ -236,12 +258,34 @@ final class AdbTests: XCTestCase {
         for (index, output) in outputs.enumerated() {
             try output.write(to: directory.appendingPathComponent("out\(index + 1)"))
         }
+        return try countingAdb(in: directory, body: """
+        if [ $n -le \(outputs.count) ]; then cat "$d/out$n"; else cat "$d/out\(outputs.count)"; fi
+        exit \(status)
+        """)
+    }
+
+    /// A fake adb that runs the exec-out command the way adbd does (`sh -c`, the device's stderr into stdout)
+    /// against a fake `screencap` with `screencap` as its body; `shot.png` sits next to it.
+    private func deviceAdb(screencap: String) throws -> (adb: AdbImplementation, calls: () -> Int) {
+        let directory = try temporaryDirectory()
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try Self.png.write(to: directory.appendingPathComponent("shot.png"))
+        let device = directory.appendingPathComponent("screencap")
+        try Data("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n\(screencap)\n".utf8).write(to: device)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: device.path)
+        return try countingAdb(in: directory, body: """
+        shift 3   # -s <serial> exec-out
+        PATH="$d:$PATH" exec sh -c "$*" 2>&1
+        """)
+    }
+
+    /// A fake adb running `body` with `$d` (its directory) and `$n` (this call's number) set.
+    private func countingAdb(in directory: URL, body: String) throws -> (adb: AdbImplementation, calls: () -> Int) {
         let script = """
         #!/bin/sh
         d='\(directory.path)'
         n=$(( $(cat "$d/calls" 2>/dev/null || echo 0) + 1 )); echo $n > "$d/calls"
-        if [ $n -le \(outputs.count) ]; then cat "$d/out$n"; else cat "$d/out\(outputs.count)"; fi
-        exit \(status)
+        \(body)
         """
         let executable = directory.appendingPathComponent("fake-adb")
         try Data(script.utf8).write(to: executable)
