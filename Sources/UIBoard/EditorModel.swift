@@ -17,6 +17,18 @@ enum Prefs {
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
     }
 
+    static let reportEndpoint = URL(string: "https://log.loopq.cn/uiboard/report")!
+    static let reportInstall = "reportInstallID"
+    static let reportName = "reportName"
+
+    /// Random, made on first use: tells reports from one Mac apart without saying whose Mac it is.
+    static var installID: String {
+        if let id = UserDefaults.standard.string(forKey: reportInstall) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: reportInstall)
+        return id
+    }
+
     static var adbOverride: String? {
         let path = UserDefaults.standard.string(forKey: adbPath) ?? ""
         return path.isEmpty ? nil : path
@@ -172,8 +184,12 @@ final class EditorModel {
     var isUpdating = false
     var exportedURL: URL?
     var lastExport: URL?
-    var errorMessage: String?
+    /// Every alert lands in the diagnostic log, whichever of the many call sites set it.
+    var errorMessage: String? {
+        didSet { if let errorMessage { ProblemReports.record("error: \(errorMessage)") } }
+    }
     var toast: String?
+    var reportRequest = 0   // bumped by each "Report…" entry; the report window collects a fresh snapshot
 
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var canvasSize: CGSize = .zero   // reported by BoardView; menu zoom needs it for geometry

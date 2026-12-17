@@ -8,6 +8,10 @@ struct UIBoardApp: App {
 
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
+        ProblemReports.startLogging()
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        ProblemReports.record("launch UIBoard \(version), macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)")
     }
 
     var body: some Scene {
@@ -24,6 +28,12 @@ struct UIBoardApp: App {
             HistoryView().environment(delegate.model)
         }
         .defaultSize(width: 900, height: 640)
+
+        Window("Report a Problem", id: "report") {
+            ReportView().environment(delegate.model)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
 
         Settings {
             SettingsView().environment(delegate.model)   // shares download state with the device menu
@@ -80,6 +90,9 @@ struct UIBoardCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(replacing: .help) {
+            Button("Report a Problem…") { model.requestReport(openWindow) }
+        }
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { Task { await model.checkForUpdates(manual: true) } }
                 .disabled(model.isUpdating)

@@ -143,6 +143,7 @@ struct EditorView: View {
 private struct EditorAlerts: ViewModifier {
     @Environment(EditorModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     func body(content: Content) -> some View {
         @Bindable var model = model
@@ -184,6 +185,7 @@ private struct EditorAlerts: ViewModifier {
             }
             .alert("UIBoard", isPresented: errorBinding, presenting: model.errorMessage) { _ in
                 Button("OK") {}
+                Button("Report…") { model.requestReport(openWindow) }
             } message: { message in
                 Text(message)
             }
