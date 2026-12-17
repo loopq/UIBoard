@@ -270,4 +270,43 @@ final class ReviewTests: XCTestCase {
         let entries = (try? FileManager.default.contentsOfDirectory(atPath: day.path)) ?? []
         XCTAssertTrue(entries.isEmpty)
     }
+
+    func testReplacingExportUpdatesTheSameFolder() throws {
+        let workspace = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let runtime = solidImage(width: 100, height: 200)
+        let first = Review(runtime: runtime, marks: (0..<3).map { index in
+            Mark(rect: CGRect(x: 10, y: 10 + 50 * index, width: 20, height: 20), note: "old \(index + 1)")
+        }, refs: [solidImage(width: 20, height: 30)])
+        let directory = try ReviewExporter.export(first, workspace: workspace, now: Date(timeIntervalSince1970: 1_790_275_742))
+        let day = directory.deletingLastPathComponent()
+        let crashed = day.appendingPathComponent(".\(directory.lastPathComponent).tmp")
+        try FileManager.default.createDirectory(at: crashed, withIntermediateDirectories: false)
+        try Data("stale".utf8).write(to: crashed.appendingPathComponent("review.md"))
+
+        let second = Review(runtime: runtime, marks: [Mark(rect: CGRect(x: 30, y: 40, width: 10, height: 10), note: "new 1")])
+        let updated = try ReviewExporter.export(second, replacing: directory, now: Date(timeIntervalSince1970: 1_790_279_342))
+
+        XCTAssertEqual(updated, directory)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: day.path), [directory.lastPathComponent])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("crops").path), ["1.png"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("ref-1.png").path))
+        XCTAssertEqual(try ReviewImporter.load(directory).marks, second.marks)
+    }
+
+    func testReplacingExportFailureKeepsTheOldFolder() throws {
+        let workspace = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let runtime = solidImage(width: 10, height: 10)
+        let good = Review(runtime: runtime, marks: [Mark(rect: CGRect(x: 5, y: 5, width: 0, height: 0), note: "kept")])
+        let directory = try ReviewExporter.export(good, workspace: workspace, now: Date(timeIntervalSince1970: 1_790_275_742))
+        let before = try Data(contentsOf: directory.appendingPathComponent("review.md"))
+
+        let outside = Review(runtime: runtime, marks: [Mark(rect: CGRect(x: 100, y: 100, width: 0, height: 0), note: "outside")])
+        XCTAssertThrowsError(try ReviewExporter.export(outside, replacing: directory, now: Date()))
+
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("review.md")), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path),
+                       [directory.lastPathComponent])
+    }
 }

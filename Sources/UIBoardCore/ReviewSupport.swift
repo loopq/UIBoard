@@ -138,6 +138,34 @@ enum Exporter {
         } while fileManager.fileExists(atPath: finalDirectory.path)
             || fileManager.fileExists(atPath: temporaryDirectory.path)
 
+        return try publish(review, now: now, via: temporaryDirectory) { temporary in
+            try fileManager.moveItem(at: temporary, to: finalDirectory)
+            return finalDirectory
+        }
+    }
+
+    /// Same path, so History keeps one entry and a path already handed out stays valid. Marks that went away take
+    /// their crops with them: the whole folder is swapped, not written over.
+    static func export(_ review: Review, replacing directory: URL, now: Date) throws -> URL {
+        let fileManager = FileManager.default
+        let temporaryDirectory = directory.deletingLastPathComponent()
+            .appendingPathComponent(".\(directory.lastPathComponent).tmp", isDirectory: true)
+        try? fileManager.removeItem(at: temporaryDirectory)   // left behind by a crash; exports never overlap
+        return try publish(review, now: now, via: temporaryDirectory) { temporary in
+            _ = try fileManager.replaceItemAt(directory, withItemAt: temporary)
+            return directory
+        }
+    }
+
+    /// Writes the whole review into `temporaryDirectory`, then `place` puts it where it belongs. Nothing half
+    /// written is ever visible, and on any failure the temporary directory is gone.
+    private static func publish(
+        _ review: Review,
+        now: Date,
+        via temporaryDirectory: URL,
+        place: (URL) throws -> URL
+    ) throws -> URL {
+        let fileManager = FileManager.default
         do {
             try fileManager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: false)
         } catch {
@@ -189,9 +217,9 @@ enum Exporter {
             let markdown = MarkdownRenderer.render(review, created: now, hits: hits)
             try Data(markdown.utf8).write(to: temporaryDirectory.appendingPathComponent("review.md"))
 
-            try fileManager.moveItem(at: temporaryDirectory, to: finalDirectory)
+            let placed = try place(temporaryDirectory)
             completed = true
-            return finalDirectory
+            return placed
         } catch let error as UIBoardError {
             throw error
         } catch {

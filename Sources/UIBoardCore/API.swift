@@ -65,6 +65,11 @@ public enum ReviewExporter {
     public static func export(_ review: Review, workspace: URL, now: Date) throws -> URL {
         try Exporter.export(review, workspace: workspace, now: now)
     }
+
+    /// Rewrites an existing review folder in place: same path, old contents swapped out in one step.
+    public static func export(_ review: Review, replacing directory: URL, now: Date) throws -> URL {
+        try Exporter.export(review, replacing: directory, now: now)
+    }
 }
 
 public enum ReviewImporter {
