@@ -215,7 +215,6 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
     case notImplemented
     case imageDecodeFailed
     case imageEncodeFailed
-    case notPNG
     case processFailed(status: Int32, stderr: String)
     case timeout(String)
     case exportFailed(String)
@@ -226,13 +225,13 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
     case iosDeveloperModeDisabled
     case iosUntrusted
     case iosCaptureFailed(String)
+    case adbCaptureFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .notImplemented: "Not implemented yet."
         case .imageDecodeFailed: "The image could not be decoded."
         case .imageEncodeFailed: "The image could not be encoded as PNG."
-        case .notPNG: "adb did not return a PNG screenshot. Is the device unlocked?"
         case let .processFailed(status, stderr): "Command failed (\(status)): \(stderr)"
         case let .timeout(command): "Timed out: \(command)"
         case let .exportFailed(reason): "Export failed: \(reason)"
@@ -243,6 +242,7 @@ public enum UIBoardError: Error, Equatable, LocalizedError {
         case .iosDeveloperModeDisabled: "Developer Mode is off on the iPhone. Turn it on in Settings › Privacy & Security › Developer Mode."
         case .iosUntrusted: "The iPhone doesn't trust this Mac yet. Unlock it and tap “Trust This Computer”."
         case let .iosCaptureFailed(reason): "iPhone capture failed: \(reason)"
+        case let .adbCaptureFailed(reason): "Android capture failed: \(reason)"
         }
     }
 }

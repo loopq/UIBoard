@@ -44,6 +44,31 @@ enum AdbParsers {
         return data[data.startIndex..<range.upperBound]
     }
 
+    private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    private static let pngTrailer = Data([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])   // IEND chunk
+
+    /// The complete PNG inside `exec-out screencap` output. exec-out merges the device's stderr into stdout, so
+    /// warnings can sit around the image; a dropped connection leaves the output empty or cut short, with rc=0.
+    /// Copied out so the result starts at index 0 and doesn't pin the whole output.
+    static func png(_ data: Data) -> Data? {
+        guard let start = data.range(of: pngSignature),
+              let end = data.range(of: pngTrailer, options: .backwards, in: start.upperBound..<data.endIndex)
+        else { return nil }
+        return Data(data[start.lowerBound..<end.upperBound])
+    }
+
+    /// Why output without a complete PNG failed: a PNG cut short, or no text at all, means the connection
+    /// dropped; any other text is the device's own message.
+    static func screencapFailure(_ data: Data) -> String {
+        let text = data.range(of: pngSignature) == nil
+            ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        guard !text.isEmpty else {
+            return "the connection to the phone dropped. Check the USB cable, and quit other tools that bring their own adb (scrcpy, phone assistants, another Android SDK), then capture again."
+        }
+        return String(text.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func lines(_ data: Data) -> [Substring] {
         String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
     }
@@ -51,6 +76,10 @@ enum AdbParsers {
 
 struct AdbImplementation {
     let executable: URL
+    /// Before the one screencap retry: long enough for an adb server that another adb version just killed to be
+    /// restarted by the retry's own client. Ceiling: one fixed retry; if devices often take longer to reappear,
+    /// wait with `wait-for-device` (bounded) instead.
+    var retryDelay: TimeInterval = 1
 
     static func locate(override: String?) -> URL? {
         candidates(override: override, environment: ProcessInfo.processInfo.environment).lazy
@@ -84,10 +113,15 @@ struct AdbImplementation {
         return AdbParsers.devices(result)
     }
 
+    /// A dropped connection returns rc=0 with no complete PNG, so that case is retried once; a non-zero exit or a
+    /// timeout is a real failure and is thrown as is.
     func screencap(serial: String) async throws -> Data {
-        let data = try await checkedRun(args: ["-s", serial, "exec-out", "screencap", "-p"], timeout: 10)
-        guard data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { throw UIBoardError.notPNG }
-        return data
+        let args = ["-s", serial, "exec-out", "screencap", "-p"]
+        if let png = AdbParsers.png(try await checkedRun(args: args, timeout: 10)) { return png }
+        try await Task.sleep(for: .seconds(retryDelay))
+        let output = try await checkedRun(args: args, timeout: 10)
+        if let png = AdbParsers.png(output) { return png }
+        throw UIBoardError.adbCaptureFailed(AdbParsers.screencapFailure(output))
     }
 
     func facts(serial: String, model: String?) async -> DeviceFacts {
